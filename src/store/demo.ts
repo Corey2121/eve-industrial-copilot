@@ -1,5 +1,5 @@
 import type { GameData } from '../data/gameData';
-import type { Planet, PlanetPin } from '../engine/types';
+import type { LedgerEntry, Planet, PlanetPin } from '../engine/types';
 
 /** Sample colonies for demo mode, built from real schematic IDs in the static data. */
 export function buildDemoPlanets(data: GameData, now: number): Planet[] {
@@ -32,4 +32,21 @@ export function buildDemoPlanets(data: GameData, now: number): Planet[] {
       ],
     },
   ];
+}
+
+/** Three weeks of plausible mining-ledger entries near Amarr for demo mode. */
+export function buildDemoLedger(data: GameData, now: number): LedgerEntry[] {
+  const amarr = data.map.indexByName.get('amarr');
+  if (amarr == null) return [];
+  const near = data.map.adj[amarr].slice(0, 2).map((i) => data.map.ids[i]);
+  const out: LedgerEntry[] = [];
+  for (let d = 20; d >= 0; d--) {
+    if ([1, 3].includes(d % 7)) continue; // a couple of days off each week
+    const date = new Date(now - d * 86400e3).toISOString().slice(0, 10);
+    const sys = near[d % near.length] ?? data.map.ids[amarr];
+    const m3 = 26000 + ((d * 3371) % 9000); // ~1.5 h in a Pioneer
+    out.push({ date, typeId: 1230, quantity: Math.round((m3 * 0.6) / 0.1), systemId: sys });
+    out.push({ date, typeId: 1228, quantity: Math.round((m3 * 0.4) / 0.15), systemId: sys });
+  }
+  return out;
 }

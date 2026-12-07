@@ -23,7 +23,15 @@ export const SKILL = {
   INTERPLANETARY_CONSOLIDATION: 2495,
   PLANETOLOGY: 2406,
   REMOTE_SENSING: 13279,
+  ICE_HARVESTING: 16281,
+  ICE_PROCESSING: 18025,
+  GAS_CLOUD_HARVESTING: 25544,
+  METALLURGY: 3409,
+  RESEARCH: 3403,
 } as const;
+
+/** Moon ore reprocessing skills: Ubiquitous, Common, Uncommon, Rare, Exceptional. */
+export const MOON_PROCESSING = [46152, 46153, 46154, 46155, 46156] as const;
 
 // Character attribute IDs used by skills' primary/secondary attributes
 const ATTR_KEY: Record<number, keyof Attributes> = {

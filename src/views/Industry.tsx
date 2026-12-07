@@ -1,11 +1,16 @@
 import { Fragment, useEffect, useMemo, useState } from 'react';
-import { Badge, Empty, Panel, Select, Toggle, TypeIcon } from '../components/ui';
+import { HubCompare } from '../components/HubCompare';
+import { Badge, Empty, Panel, Select, Sparkline, Toggle, TypeIcon } from '../components/ui';
+import { WatchStar } from '../components/WatchStar';
+import type { BuildEconomics } from '../engine/manufacturing';
+import { researchPlan } from '../engine/research';
 import { gameData, typeName } from '../data/gameData';
 import { slots } from '../engine/manufacturing';
 import { formatDuration, stepLabel } from '../engine/skills';
 import { isk, num } from '../lib/format';
 import { useApp } from '../store/app';
 import { useCostIndex, useRankedBuilds } from '../store/derived';
+import { lvl, SKILL } from '../engine/skills';
 
 type Sort = 'iskPerHour' | 'profit' | 'marginPct' | 'dailyVolume';
 
@@ -18,6 +23,7 @@ export default function Industry() {
   const loadHistory = useApp((s) => s.loadHistory);
   const historyLoading = useApp((s) => s.syncing.history);
   const ci = useCostIndex();
+  const prices = useApp((s) => s.prices);
   const [mineralsOnly, setMineralsOnly] = useState(true);
   const [category, setCategory] = useState('all');
   const [search, setSearch] = useState('');
@@ -73,12 +79,12 @@ export default function Industry() {
                 {rows.map((b) => (
                   <Fragment key={b.bp.bp}>
                     <tr className="cursor-pointer hover:bg-slate-800/40" onClick={() => setOpen(open === b.bp.bp ? null : b.bp.bp)}>
-                      <td><span className="flex items-center gap-2"><TypeIcon id={b.bp.product} />{b.name}{b.bp.qty > 1 && <span className="text-slate-500">×{b.bp.qty}</span>}</span><span className="text-[10px] text-slate-500">{b.bp.group}</span></td>
+                      <td><span className="flex items-center gap-2"><TypeIcon id={b.bp.product} />{b.name}{b.bp.qty > 1 && <span className="text-slate-500">×{b.bp.qty}</span>}<WatchStar typeId={b.bp.product} kinds={['marginAbove', 'sellAbove', 'buyBelow']} suggest={{ marginAbove: Math.max(5, Math.round(b.marginPct * 1.2)) }} /></span><span className="text-[10px] text-slate-500">{b.bp.group}</span></td>
                       <td className={`num ${b.iskPerHour > 0 ? 'text-emerald-400' : 'text-rose-400'}`}>{isk(b.iskPerHour)}</td>
                       <td className="num">{isk(b.profit)}</td>
                       <td className="num">{b.marginPct.toFixed(0)}%</td>
                       <td className="num">{b.dailyVolume == null ? '…' : num(b.dailyVolume)}</td>
-                      <td className={`num ${b.trendPct == null ? '' : b.trendPct >= 0 ? 'text-emerald-400' : 'text-rose-400'}`}>{b.trendPct == null ? '—' : `${b.trendPct >= 0 ? '+' : ''}${b.trendPct.toFixed(1)}%`}</td>
+                      <td className={`num ${b.trendPct == null ? '' : b.trendPct >= 0 ? 'text-emerald-400' : 'text-rose-400'}`}><Sparkline values={prices.history[b.bp.product]?.series} width={56} height={16} /> {b.trendPct == null ? '—' : `${b.trendPct >= 0 ? '+' : ''}${b.trendPct.toFixed(1)}%`}</td>
                       <td className="num">{formatDuration(b.runSeconds)}</td>
                       <td>{b.owned ? <Badge tone="emerald">{b.owned.runs === -1 ? 'BPO' : `BPC ${b.owned.runs}r`} ME{b.me}</Badge> : <Badge tone="amber">buy {isk(b.bpoCost)}</Badge>}</td>
                       <td>{b.canBuild ? <Badge tone="emerald">ok</Badge> : <Badge tone="rose">{b.missingSkills.length} missing</Badge>}</td>
@@ -107,6 +113,11 @@ export default function Industry() {
                               {b.bp.skills.length === 0 && <div className="text-slate-500">None</div>}
                             </div>
                           </div>
+                          <ResearchPayback econ={b} researchIndex={ci.researchIndex} />
+                          <details className="mt-2">
+                            <summary className="text-[11px] text-sky-300 cursor-pointer">Where to sell {b.name}? (hub comparison)</summary>
+                            <div className="pt-2"><HubCompare items={[{ typeId: b.bp.product, qty: b.bp.qty * Math.max(1, Math.min(b.maxRunsForMarket ?? 10, 50)) }]} fromSystemId={ci.systemId} label={b.name} /></div>
+                          </details>
                         </td>
                       </tr>
                     )}
@@ -139,6 +150,46 @@ export default function Industry() {
           </table>
         )}
       </Panel>
+    </div>
+  );
+}
+
+function ResearchPayback({ econ, researchIndex }: { econ: BuildEconomics; researchIndex: number }) {
+  const d = gameData();
+  const settings = useApp((s) => s.settings);
+  const skills = useApp((s) => s.character.skills);
+  const prices = useApp((s) => s.prices);
+  const batch = Math.max(1, Math.min(econ.maxRunsForMarket ?? 10, 100));
+  const plan = researchPlan(d, econ, settings, skills, prices, researchIndex, batch);
+  const weeklyRuns = econ.maxRunsForMarket != null ? (econ.maxRunsForMarket * 7) / Math.max(1, settings.sellThroughDays) : null;
+  return (
+    <div className="mt-3 border-t border-slate-800 pt-2 text-[11px]">
+      <div className="flex flex-wrap gap-x-3 items-baseline mb-1">
+        <span className="text-slate-300 font-semibold">Material research payback</span>
+        <span className="text-slate-500">
+          {econ.owned ? `your ${econ.owned.runs === -1 ? 'BPO' : 'BPC'} is ME${econ.owned.me}` : 'from a freshly bought BPO (ME0)'} · Metallurgy {lvl(skills, SKILL.METALLURGY)} ·
+          research index {(researchIndex * 100).toFixed(2)}% · savings at {batch}-run batches
+        </span>
+      </div>
+      {!plan.canResearch ? <div className="text-slate-500">{plan.reason}</div> : (
+        <div className="overflow-x-auto">
+          <table className="eve-table">
+            <thead><tr><th>To</th><th className="num">Time (cumulative)</th><th className="num">Job fees (cumulative)</th><th className="num">Saves / run</th><th className="num">Pays back after</th></tr></thead>
+            <tbody>
+              {plan.steps.map((s) => (
+                <tr key={s.toMe} className={s.toMe === 10 ? 'text-slate-200' : ''}>
+                  <td>ME{s.toMe}</td>
+                  <td className="num">{formatDuration(s.cumulativeSeconds)}</td>
+                  <td className="num">{isk(s.cumulativeCost)}</td>
+                  <td className="num">{isk(s.savingPerRun)}</td>
+                  <td className="num">{s.paybackRuns == null ? 'never' : `${num(s.paybackRuns)} run${s.paybackRuns === 1 ? '' : 's'}${weeklyRuns ? ` (${s.paybackRuns / weeklyRuns < 1 ? '<1 wk' : `~${Math.ceil(s.paybackRuns / weeklyRuns)} wk`})` : ''}`}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          <p className="text-slate-500 mt-1">Your research slots are separate from manufacturing; time includes Metallurgy and your {settings.factory.kind} bonus. Weeks assume you sell what the market absorbs at {settings.marketSharePct}% share.</p>
+        </div>
+      )}
     </div>
   );
 }

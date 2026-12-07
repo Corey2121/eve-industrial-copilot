@@ -3,12 +3,18 @@ import { persist } from 'zustand/middleware';
 import { gameData, loadGameData } from '../data/gameData';
 import { beginLogin, completeLoginFromUrl, loadSession, logout as clearSession, type AuthSession } from '../esi/auth';
 import {
-  DEMO_CHARACTER, fetchAssets, fetchAttributes, fetchBlueprints, fetchJobs, fetchMiningFit, fetchPlanets,
+  DEMO_CHARACTER, fetchAssets, fetchAttributes, fetchBlueprints, fetchJobs, fetchMiningFit, fetchMiningLedger, fetchPlanets,
   fetchQueue, fetchShipAndLocation, fetchSkills,
 } from '../esi/character';
-import { buildDemoPlanets } from './demo';
-import { fetchHistory, fetchPriceBook, lastPriceBook } from '../market/prices';
-import { DEFAULT_SETTINGS, EMPTY_PRICES, type AssetStack, type CharacterData, type PriceBook, type Settings } from '../engine/types';
+import { buildDemoLedger, buildDemoPlanets } from './demo';
+import { fetchAllHubQuotes, fetchHistory, fetchPriceBook, lastPriceBook } from '../market/prices';
+import {
+  DEFAULT_SETTINGS, EMPTY_PRICES, type AssetStack, type CharacterData, type HubId, type PriceBook, type Quote, type Settings,
+} from '../engine/types';
+
+const demoCharacter = (): CharacterData => ({
+  ...DEMO_CHARACTER, planets: buildDemoPlanets(gameData(), Date.now()), miningLedger: buildDemoLedger(gameData(), Date.now()),
+});
 
 export type Tab = 'today' | 'inventory' | 'mining' | 'industry' | 'planets' | 'skills' | 'settings';
 
@@ -20,6 +26,8 @@ interface AppState {
   manualAssets: AssetStack[] | null; // pasted inventory overrides ESI assets
   settings: Settings;
   prices: PriceBook;
+  /** Quotes at every hub for items being compared (loaded on demand). */
+  hubQuotes: Partial<Record<HubId, Record<number, Quote>>>;
   syncing: Record<string, boolean>;
   messages: { id: number; text: string; tone: 'info' | 'warn' | 'error' }[];
   tab: Tab;
@@ -32,6 +40,7 @@ interface AppState {
   syncSlow: () => Promise<void>;
   refreshPrices: (force?: boolean) => Promise<void>;
   loadHistory: (typeIds: number[]) => Promise<void>;
+  loadHubQuotes: (typeIds: number[]) => Promise<void>;
   setSettings: (patch: Partial<Settings>) => void;
   setTab: (t: Tab) => void;
   setManualAssets: (a: AssetStack[] | null) => void;
@@ -51,6 +60,7 @@ export const useApp = create<AppState>()(
       manualAssets: null,
       settings: DEFAULT_SETTINGS,
       prices: EMPTY_PRICES,
+      hubQuotes: {},
       syncing: {},
       messages: [],
       tab: 'today',
@@ -77,7 +87,7 @@ export const useApp = create<AppState>()(
           const sameChar = get().character.id === session.characterId;
           set({ session, character: sameChar ? get().character : { ...DEMO_CHARACTER, id: session.characterId, name: session.characterName, isDemo: false, assets: [], skills: {} } });
         } else if (get().character.isDemo || !get().character.id) {
-          set({ character: { ...DEMO_CHARACTER, planets: buildDemoPlanets(gameData(), Date.now()) } });
+          set({ character: demoCharacter() });
         }
 
         const cachedPrices = await lastPriceBook(get().settings.hub);
@@ -97,7 +107,7 @@ export const useApp = create<AppState>()(
 
       logout() {
         clearSession();
-        set({ session: null, character: { ...DEMO_CHARACTER, planets: buildDemoPlanets(gameData(), Date.now()) }, fittingName: null });
+        set({ session: null, character: demoCharacter(), fittingName: null });
       },
 
       async syncFast() {
@@ -145,16 +155,20 @@ export const useApp = create<AppState>()(
           try { return await p; } catch (e) { get().notify(`${label}: ${(e as Error).message}`, 'warn'); return fallback; }
         };
         const prev = get().character;
-        const [assets, blueprints, planets, jobs, fit] = await Promise.all([
+        const [assets, blueprints, planets, jobs, fit, miningLedger] = await Promise.all([
           tryOr(fetchAssets(id, d), prev.assets, 'Assets'),
           tryOr(fetchBlueprints(id), prev.blueprints, 'Blueprints'),
           tryOr(fetchPlanets(id), prev.planets, 'Planets'),
           tryOr(fetchJobs(id), prev.jobs, 'Industry jobs'),
           tryOr(fetchMiningFit(id, d, get().character.shipTypeId), null, 'Fittings'),
+          tryOr(fetchMiningLedger(id), prev.miningLedger ?? [], 'Mining ledger'),
         ]);
         const now = Date.now();
         set({
-          character: { ...get().character, assets, blueprints, planets, jobs, lastSync: { ...get().character.lastSync, assets: now, blueprints: now, planets: now, jobs: now } },
+          character: {
+            ...get().character, assets, blueprints, planets, jobs, miningLedger,
+            lastSync: { ...get().character.lastSync, assets: now, blueprints: now, planets: now, jobs: now, ledger: now },
+          },
           syncing: { ...get().syncing, slow: false },
         });
         if (fit && get().settings.hullId == null) {
@@ -168,6 +182,10 @@ export const useApp = create<AppState>()(
         try {
           const d = gameData();
           const ids = new Set<number>([...d.minerals, ...d.ores.map((o) => o.id), ...d.pi.tier.keys()]);
+          // Ice products and moon materials from reprocessing
+          for (const out of d.reprocess.values()) out.forEach(([m]) => ids.add(m));
+          // Watchlist items
+          get().settings.watchlist.forEach((w) => ids.add(w.typeId));
           for (const b of d.blueprints) {
             if (!b.bpoSeeded) continue;
             ids.add(b.product);
@@ -192,6 +210,21 @@ export const useApp = create<AppState>()(
           set({ prices: { ...get().prices, history } });
         } finally {
           set({ syncing: { ...get().syncing, history: false } });
+        }
+      },
+
+      async loadHubQuotes(typeIds) {
+        if (!typeIds.length) return;
+        set({ syncing: { ...get().syncing, hubs: true } });
+        try {
+          const all = await fetchAllHubQuotes(typeIds);
+          const merged = { ...get().hubQuotes };
+          for (const [hub, q] of Object.entries(all) as [HubId, Record<number, Quote>][]) merged[hub] = { ...(merged[hub] ?? {}), ...q };
+          set({ hubQuotes: merged });
+        } catch (e) {
+          get().notify(`Hub prices: ${(e as Error).message}`, 'warn');
+        } finally {
+          set({ syncing: { ...get().syncing, hubs: false } });
         }
       },
 

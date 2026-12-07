@@ -1,5 +1,5 @@
 import type { GameData } from '../data/gameData';
-import { oresForSecurity } from './oreZones';
+import { resourcesForSystem, type OreZone } from './oreZones';
 
 export interface SystemRow {
   index: number;
@@ -15,6 +15,8 @@ export interface SystemRow {
   podKills: number;
   npcKills: number;
   shipJumps: number;
+  /** Mining ships lost here in the last 7 days (zKillboard), null if not loaded. */
+  miningLosses: number | null;
   score: number;
 }
 
@@ -48,7 +50,10 @@ export function systemsWithin(data: GameData, originIndex: number, maxJumps: num
   return dist;
 }
 
-export function scanSystems(data: GameData, originIndex: number, maxJumps: number, tel: Telemetry | null): SystemRow[] {
+export function scanSystems(
+  data: GameData, originIndex: number, maxJumps: number, tel: Telemetry | null,
+  losses: Map<number, { count: number }> | null = null, kinds: OreZone['kind'][] = ['asteroid'],
+): SystemRow[] {
   const { map } = data;
   const rows: SystemRow[] = [];
   for (const [i, jumps] of systemsWithin(data, originIndex, maxJumps)) {
@@ -58,10 +63,13 @@ export function scanSystems(data: GameData, originIndex: number, maxJumps: numbe
     const id = map.ids[i];
     const k = tel?.kills.get(id) ?? { ship: 0, pod: 0, npc: 0 };
     const shipJumps = tel?.jumps.get(id) ?? 0;
-    const ores = oresForSecurity(sec, borderHighsec && displaySec(sec) === 0.5);
-    const score = (borderHighsec && displaySec(sec) === 0.5 ? 30 : 0) + ores.length * 3 - (k.ship + k.pod) * 12 - shipJumps / 50 - jumps * 2 - (hs ? 0 : 25);
+    const region = map.regions[map.region[i]] ?? '';
+    const ores = resourcesForSystem(sec, borderHighsec && displaySec(sec) === 0.5, region, kinds);
+    const lost = losses ? losses.get(id)?.count ?? 0 : null;
+    const score = (borderHighsec && displaySec(sec) === 0.5 && kinds.includes('asteroid') ? 30 : 0) + ores.length * 3 - (k.ship + k.pod) * 12 -
+      (lost ?? 0) * 15 - shipJumps / 50 - jumps * 2 - (hs ? 0 : 25);
     rows.push({
-      index: i, id, name: map.names[i], region: map.regions[map.region[i]] ?? '', jumps, sec,
+      index: i, id, name: map.names[i], region, jumps, sec, miningLosses: lost,
       displaySec: displaySec(sec), borderHighsec, ores,
       shipKills: k.ship, podKills: k.pod, npcKills: k.npc, shipJumps, score,
     });

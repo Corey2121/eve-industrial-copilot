@@ -5,7 +5,11 @@ A planning tool for EVE Online miners and industrialists. It reads your characte
 - **Ore & Inventory**: for every ore stack, the ISK from selling instantly, listing, reprocessing, or reprocessing and building. It also gives the refining yield at which reprocessing starts to beat selling, plus a build plan for your mineral pool that's capped by real market volume.
 - **Manufacturing**: all ~750 Tech I blueprints that use only minerals, ranked live by ISK/hour per slot. Uses real material lists, your ME/TE, structure and rig bonuses, the live system cost index, the SCC surcharge, your fees and 30-day traded volume.
 - **Skill Plan**: every candidate skill step is scored by re-running the mining, refining, manufacturing and PI numbers with that skill trained. The list re-ranks on every skill sync, so goals you finish drop off and the next one takes their place.
-- **Mining**: yield from real ship and module stats and your skills; which ore pays best within your risk tolerance; an instant nearby-system finder on a local star map, with live kills and traffic and an in-game autopilot button.
+- **Mining**: asteroid ore, moon ore, ice and gas. Yield comes from real ship and module stats (ice harvesters, gas scoops/harvesters and their hull bonuses) and your skills. Shows which resource pays best within your risk tolerance. Includes an instant nearby-system finder on a local star map, with live kills and traffic, mining-ship losses from zKillboard (gank risk) and an in-game autopilot button.
+- **Mining ledger**: what you actually mined over 30 days (ESI), valued at today's prices, broken down by ore, system and day. It works out your real hours per week, which the planner can use instead of a guess, and flags a better-paying ore within your risk tolerance.
+- **Hub comparison**: what your ore, minerals or a build sell for at all five trade hubs after hauling cost (m³ × ISK per m³ per jump × jumps, high-sec routes preferred).
+- **Research payback**: for each blueprint, the time and fees for each ME level and how many runs before the saved materials pay for it.
+- **Watchlist & alerts**: star any item to get alerted on a price threshold or a build margin, with 30-day sparklines. Browser notifications cover PI extractors ending, finished skills, ready industry jobs and watchlist hits while the app is open. Installable as a PWA.
 - **Planets**: your colonies' real factory schematics, extractor timers, under-supplied factories, output value, which PI products are worth making, and which planet types a product chain needs.
 
 ## Running it
@@ -24,7 +28,7 @@ Run `npm run data -- --fresh` after a game patch. The GitHub workflow also does 
 
 1. Create an application at https://developers.eveonline.com (choose *Authentication & API Access*).
 2. **Callback URL**: the exact page URL you serve the app from, e.g. `http://localhost:5173/` or `https://<you>.github.io/eve-industrial-copilot/`. The Settings tab shows it.
-3. Scopes: everything listed in Settings → *Application setup*. This version adds skill queue, blueprints, industry jobs and structure names to the original set.
+3. Scopes: everything listed in Settings → *Application setup*. This version adds skill queue, blueprints, industry jobs, structure names and the mining ledger (`esi-industry.read_character_mining.v1`) to the original set. If you logged in before, add the new scope to your application and log in again.
 4. Paste the Client ID in Settings and log in. Login uses PKCE (no secret). Tokens refresh automatically and stay logged in across reloads.
 
 ## Hosting on GitHub Pages
@@ -37,7 +41,11 @@ Push to a GitHub repo, then go to **Settings → Pages → Source: GitHub Action
 scripts/build-data.mjs   SDE → compact JSON (types, blueprints, reprocessing, skills, ships, PI schematics, star map)
 src/engine/              pure, tested calculations: mining, reprocess, manufacturing, inventory, pi, planner, systems, fees
 src/esi/                 SSO (PKCE + refresh), ESI client (pagination, error-limit back-off), character sync
-src/market/prices.ts     Fuzzwork hub aggregates (bulk), ESI adjusted prices / cost indices / history, IndexedDB cache
+src/market/prices.ts     Fuzzwork hub aggregates (bulk, all 5 hubs on demand), ESI adjusted prices / cost indices / history, IndexedDB cache
+src/market/zkill.ts      zKillboard mining-ship losses per region (cached 1h)
+src/engine/activities.ts ranks ore / moon ore / ice / gas by ISK/hour (shared by Mining tab and planner)
+src/engine/ledger.ts, hubs.ts, research.ts, watch.ts, alerts.ts   the features above
+public/sw.js, manifest   PWA: offline shell, notification clicks
 src/store/               zustand store (persisted settings + last-synced character) and memoised selectors
 src/views/               Today, Inventory, Mining, Industry, Planets, Skills, Settings
 src/engine/oreZones.ts   where ores spawn: game knowledge not in the SDE, edit as needed
@@ -48,4 +56,7 @@ src/engine/oreZones.ts   where ores spawn: game knowledge not in the SDE, edit a
 - Prices are the hub's 5% percentile (Fuzzwork), which resists bait orders. Minerals you produce are valued at what you'd get selling them, so build profit means *extra* ISK over selling minerals.
 - The base sales tax (7.5%) and broker fee (3%) are editable in Settings in case CCP changes them.
 - Build plans only include items with known traded volume, capped at *market share × days of sales* (default 10% of 7 days).
+- Moon ore needs access to a corp moon drill, so the planner only counts it when you tick "I can mine my corp's moon fractures" in the Mining tab. High-sec moons are treated as ubiquitous (R4) only.
+- Ice fields follow faction space, and gas sites are region-specific signatures. The system finder narrows by security and region, but you still need to confirm with your scanner. Gas Cloud Harvesting is modelled as one harvester per level.
+- Notifications only fire while the app is open (a background tab or the installed window is fine). There is no server to push them.
 - The planner's PI term uses your measured colony output and scales it by Command Center Upgrades level (an estimate).

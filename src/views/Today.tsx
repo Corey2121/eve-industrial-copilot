@@ -1,10 +1,12 @@
 import { useEffect, useMemo } from 'react';
-import { Badge, Countdown, Panel, Stat, TypeIcon } from '../components/ui';
+import { Badge, Countdown, Panel, Sparkline, Stat, TypeIcon } from '../components/ui';
+import { ACTIVITY_LABEL } from '../engine/mining';
+import { WATCH_LABEL } from '../engine/watch';
 import { gameData, typeName } from '../data/gameData';
 import { formatDuration, stepLabel } from '../engine/skills';
 import { isk, num } from '../lib/format';
 import { useApp } from '../store/app';
-import { useInventoryReport, usePlan, usePlanetReports, useRankedBuilds } from '../store/derived';
+import { useInventoryReport, useLedgerSummary, usePlan, usePlanetReports, useRankedBuilds, useWatchStatus } from '../store/derived';
 
 const TOP_FILTER = { mineralsOnly: true, ownedOnly: false, category: 'all', search: '' } as const;
 
@@ -19,6 +21,12 @@ export default function Today() {
   const planets = usePlanetReports('buy');
   const builds = useRankedBuilds(TOP_FILTER);
   const d = gameData();
+  const watch = useWatchStatus();
+  const triggered = watch.filter((w) => w.triggered);
+  const ledger = useLedgerSummary();
+  const hoursSource = useApp((s) => s.settings.miningHoursSource);
+  const watchIds = useMemo(() => watch.map((w) => w.rule.typeId), [watch]);
+  useEffect(() => { if (watchIds.length) void loadHistory(watchIds); }, [watchIds, loadHistory]);
 
   // Make sure the top builds have liquidity data so the shortlist is realistic.
   const topIds = useMemo(() => builds.slice(0, 25).map((b) => b.bp.product), [builds]);
@@ -34,7 +42,8 @@ export default function Today() {
     <div className="space-y-4">
       <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
         <Stat label="Projected ISK / week" value={isk(plan.now.total)} sub="mining + manufacturing + PI, net of fees" tone="emerald" />
-        <Stat label="Mining" value={isk(plan.now.mining)} sub={plan.now.bestOre ? `${plan.now.fit?.hull.name ?? '—'} · ${plan.now.bestOre.name} (${plan.now.bestOre.how})` : 'no prices yet'} tone="sky" />
+        <Stat label={`Mining · ${plan.now.bestOre ? ACTIVITY_LABEL[plan.now.bestOre.activity] : '—'}`} value={isk(plan.now.mining)}
+          sub={plan.now.bestOre ? `${plan.now.fit?.hull.name ?? '—'} · ${plan.now.bestOre.name} (${plan.now.bestOre.how}) · ${hoursSource === 'ledger' && ledger?.hoursPerWeek ? `${ledger.hoursPerWeek.toFixed(1)} h/wk from ledger` : 'manual hours'}` : 'no prices yet'} tone="sky" />
         <Stat label="Manufacturing" value={isk(plan.now.manufacturing)} sub="top builds × your slots" tone="amber" />
         <Stat label="Planetary industry" value={isk(plan.now.pi)} sub={`${planets.length} colonies`} />
       </div>
@@ -43,6 +52,28 @@ export default function Today() {
         <div className="eve-panel rounded-xl p-3 text-xs text-slate-300 flex flex-wrap items-center gap-3 justify-between">
           <span>You're viewing demo data. Log in to use your real skills, hangar, blueprints and colonies. Everything updates automatically after that.</span>
           <button className="eve-btn-primary" onClick={() => setTab('settings')}>Set up login</button>
+        </div>
+      )}
+
+      {triggered.length > 0 && (
+        <Panel title={`Watchlist — ${triggered.length} alert${triggered.length > 1 ? 's' : ''} triggered`} right={<button className="eve-btn" onClick={() => setTab('settings')}>Manage →</button>}>
+          <ul className="space-y-1.5 text-xs">
+            {triggered.map((w) => (
+              <li key={w.rule.id} className="flex items-center justify-between gap-3">
+                <span className="flex items-center gap-2"><TypeIcon id={w.rule.typeId} size={16} /><span className="text-white">{typeName(w.rule.typeId)}</span>
+                  <span className="text-slate-400">{WATCH_LABEL[w.rule.kind].toLowerCase()} {w.rule.kind === 'marginAbove' ? `${w.rule.value}%` : isk(w.rule.value)}</span></span>
+                <span className="flex items-center gap-2"><Sparkline values={w.series} width={64} height={16} />
+                  <span className="text-emerald-400 font-semibold">{w.rule.kind === 'marginAbove' ? `${w.current!.toFixed(0)}%` : isk(w.current)}</span></span>
+              </li>
+            ))}
+          </ul>
+        </Panel>
+      )}
+
+      {ledger?.suggestion && (
+        <div className="eve-panel rounded-xl p-3 text-xs text-emerald-200 flex flex-wrap gap-3 justify-between items-center">
+          <span>From your mining ledger: switching from {ledger.suggestion.from} to <b>{ledger.suggestion.to.ore.name}</b> ({ledger.suggestion.to.zone.where}) would earn about <b>{isk(ledger.suggestion.weeklyGain)}</b> more per week.</span>
+          <button className="eve-btn" onClick={() => setTab('mining')}>Mining →</button>
         </div>
       )}
 

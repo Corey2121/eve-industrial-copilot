@@ -1,3 +1,4 @@
+import type { MiningActivity } from '../data/gameData';
 // Shared state shapes used by the engine (pure functions) and the stores.
 
 export type HubId = 'jita' | 'amarr' | 'dodixie' | 'rens' | 'hek';
@@ -35,6 +36,17 @@ export interface Settings {
   upgradeCount: number | null;
   tripOverheadMin: number;
   riskTolerance: 'low' | 'medium' | 'high';
+  miningActivity: MiningActivity;
+  /** You can mine your corp's moon fractures (moon ore counts toward the plan). */
+  moonAccess: boolean;
+  /** Where the planner's mining hours come from: your manual number, or your ESI mining ledger. */
+  miningHoursSource: 'manual' | 'ledger';
+  // Hauling / hub comparison
+  haulIskPerM3Jump: number;
+  haulAvoidLowsec: boolean;
+  // Alerts
+  watchlist: WatchRule[];
+  notifications: { enabled: boolean; extractors: boolean; skills: boolean; jobs: boolean; watchlist: boolean };
   // Planner assumptions
   miningHoursPerWeek: number;
   mfgSlotHoursPerWeek: number; // per slot, how many hours a week you keep jobs running
@@ -61,11 +73,39 @@ export const DEFAULT_SETTINGS: Settings = {
   upgradeCount: null,
   tripOverheadMin: 4,
   riskTolerance: 'medium',
+  miningActivity: 'ore',
+  moonAccess: false,
+  miningHoursSource: 'manual',
+  haulIskPerM3Jump: 3,
+  haulAvoidLowsec: true,
+  watchlist: [],
+  notifications: { enabled: false, extractors: true, skills: true, jobs: true, watchlist: true },
   miningHoursPerWeek: 10,
   mfgSlotHoursPerWeek: 40,
   piWeeklyIskPerPlanet: null,
   alphaClone: false,
 };
+
+export type WatchKind = 'sellAbove' | 'buyBelow' | 'marginAbove';
+export interface WatchRule {
+  id: string;
+  typeId: number;
+  /**
+   * sellAbove: alert when the hub's best buy order (what you'd get instantly) rises above `value`.
+   * buyBelow: alert when the hub's lowest sell order (what you'd pay) drops below `value`.
+   * marginAbove: alert when building this item makes more than `value` % margin.
+   */
+  kind: WatchKind;
+  value: number;
+  createdAt: number;
+}
+
+export interface LedgerEntry {
+  date: string; // YYYY-MM-DD
+  typeId: number;
+  quantity: number;
+  systemId: number;
+}
 
 export interface SkillLevel {
   level: number; // trained level
@@ -92,6 +132,7 @@ export interface AssetStack {
   quantity: number;
   locationId: number;
   locationName?: string;
+  systemId?: number;
 }
 
 export interface OwnedBlueprint {
@@ -143,7 +184,8 @@ export interface CharacterData {
   blueprints: OwnedBlueprint[];
   planets: Planet[];
   jobs: IndustryJob[];
-  lastSync: Partial<Record<'skills' | 'assets' | 'planets' | 'blueprints' | 'location' | 'jobs', number>>;
+  miningLedger?: LedgerEntry[];
+  lastSync: Partial<Record<'skills' | 'assets' | 'planets' | 'blueprints' | 'location' | 'jobs' | 'ledger', number>>;
 }
 
 export interface Quote {
@@ -158,6 +200,8 @@ export interface HistoryStats {
   avg30: number;
   vol7: number; // avg units/day over 7 days
   vol30: number; // avg units/day over 30 days
+  /** Daily average price for the last 30 trading days, oldest first. */
+  series?: number[];
   fetchedAt: number;
 }
 
@@ -167,6 +211,7 @@ export interface PriceBook {
   quotes: Record<number, Quote>;
   adjusted: Record<number, number>; // CCP adjusted price (for job cost EIV)
   costIndices: Record<number, number>; // systemId → manufacturing cost index (fraction)
+  researchIndices?: Record<number, number>; // systemId → material efficiency research cost index
   history: Record<number, HistoryStats>;
 }
 

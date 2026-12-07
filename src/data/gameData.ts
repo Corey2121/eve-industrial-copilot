@@ -21,10 +21,19 @@ export interface SkillInfo {
   req: Req[];
 }
 
+export type OreKind = 'asteroid' | 'moon' | 'ice' | 'gas';
+export type MiningActivity = 'ore' | 'moon' | 'ice' | 'gas';
+
 export interface OreInfo {
   id: number;
   name: string;
+  kind: OreKind;
+  /** SDE group, e.g. "Rare Moon Asteroids", "Ice", "Harvestable Cloud". */
+  groupName: string;
+  /** Base ore name (asteroid group, or the base moon ore / ice / gas this is a variant of). */
   family: string;
+  /** The base type this is a variant (or compressed form) of. */
+  baseId: number;
   compressed: boolean;
   rawId: number | null;
   compressedId?: number | null;
@@ -39,6 +48,7 @@ export interface HullInfo {
   group: string;
   hold: number;
   lowSlots: number;
+  hiSlots: number;
   turrets: number;
   usesStrip: boolean;
   ehp: number;
@@ -47,20 +57,25 @@ export interface HullInfo {
   bonuses: Partial<Record<
     | 'miningAmountMultiplier' | 'roleOreYieldPct' | 'roleOreYieldPctDestroyer' | 'roleOreDurationPct'
     | 'miningFrigateYieldPct' | 'expeditionFrigateYieldPct' | 'bargeYieldPct' | 'exhumerYieldPct'
-    | 'exhumerDurationPct' | 'oreDestroyerYieldPct' | 'oreDestroyerDurationPct' | 'bargeHoldPct' | 'exhumerHoldPct',
+    | 'exhumerDurationPct' | 'oreDestroyerYieldPct' | 'oreDestroyerDurationPct' | 'bargeHoldPct' | 'exhumerHoldPct'
+    | 'roleIceDurationPct' | 'expeditionFrigateIceDurationPct' | 'miningFrigateIceDurationPct' | 'bargeIceDurationPct' | 'exhumerIceDurationPct'
+    | 'roleGasYieldPct' | 'roleGasDurationPct' | 'roleGasDurationPctDestroyer' | 'miningFrigateGasDurationPct' | 'bargeGasDurationPct' | 'exhumerGasDurationPct',
     number>>;
   req: Req[];
 }
 
 export type ModuleInfo =
-  | { id: number; name: string; kind: 'miner'; strip: boolean; deepCore: boolean; amount: number; durationMs: number; req: Req[] }
-  | { id: number; name: string; kind: 'upgrade'; bonusPct: number; req: Req[] };
+  | { id: number; name: string; kind: 'miner'; activity: 'ore' | 'ice' | 'gas'; strip: boolean; deepCore: boolean; amount: number; durationMs: number; req: Req[] }
+  /** Ore upgrades: +bonusPct mining amount. Ice upgrades: bonusPct is the (negative) cycle time change. */
+  | { id: number; name: string; kind: 'upgrade'; activity: 'ore' | 'ice'; bonusPct: number; req: Req[] };
 
 export interface BlueprintInfo {
   bp: number;
   product: number;
   qty: number;
   time: number; // seconds per run
+  /** Material efficiency research time for level 1, seconds (null if not researchable). */
+  meTime: number | null;
   mats: [number, number][];
   skills: Req[];
   mineralsOnly: boolean;

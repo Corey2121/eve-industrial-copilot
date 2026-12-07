@@ -1,4 +1,6 @@
-import { useEffect } from 'react';
+import { useEffect, useState } from 'react';
+import { useAlerts } from './store/derived';
+import { deliver } from './lib/notify';
 import { useApp, type Tab } from './store/app';
 import { ago } from './lib/format';
 import { missingScopes } from './esi/auth';
@@ -109,6 +111,7 @@ export default function App() {
         ))}
       </div>
 
+      <AlertNotifier />
       <main>
         {tab === 'today' && <Today />}
         {tab === 'inventory' && <Inventory />}
@@ -124,6 +127,25 @@ export default function App() {
       </footer>
     </div>
   );
+}
+
+/** Checks alerts every minute; shows new ones as toasts and (if enabled) browser notifications. */
+function AlertNotifier() {
+  const alerts = useAlerts();
+  const enabled = useApp((s) => s.settings.notifications.enabled);
+  const [, setTick] = useState(0);
+  useEffect(() => {
+    const t = setInterval(() => setTick((x) => x + 1), 60e3);
+    return () => clearInterval(t);
+  }, []);
+  const sig = alerts.map((a) => a.key).join('|');
+  useEffect(() => {
+    void deliver(alerts, enabled).then((fresh) => {
+      for (const a of fresh.slice(0, 3)) useApp.getState().notify(`${a.title}: ${a.body}`, 'info');
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [sig, enabled]);
+  return null;
 }
 
 import { gameData } from './data/gameData';
