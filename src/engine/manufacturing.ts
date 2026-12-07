@@ -5,13 +5,13 @@ import type { OwnedBlueprint, Settings, Skills } from './types';
 
 const SEC_RIG_MULT = { hs: 1.0, ls: 1.9, ns: 2.1 };
 const ME_RIG = { none: 0, t1: 0.02, t2: 0.024 };
-const STRUCTURE = {
+export const STRUCTURE = {
   npc: { mat: 0, time: 0, cost: 0 },
   raitaru: { mat: 0.01, time: 0.15, cost: 0.03 },
   azbel: { mat: 0.01, time: 0.2, cost: 0.04 },
   sotiyo: { mat: 0.01, time: 0.3, cost: 0.05 },
 };
-const SCC_SURCHARGE = 0.04;
+export const SCC_SURCHARGE = 0.04;
 
 export interface FactoryCtx extends PriceCtx {
   settings: Settings;

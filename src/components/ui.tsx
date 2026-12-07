@@ -110,3 +110,17 @@ export function TypeIcon({ id, size = 20 }: { id: number; size?: number }) {
     />
   );
 }
+
+/** Tiny inline price chart (oldest → newest). */
+export function Sparkline({ values, width = 80, height = 20 }: { values?: number[]; width?: number; height?: number }) {
+  if (!values || values.length < 2) return <span className="text-slate-600 text-[10px]">—</span>;
+  const min = Math.min(...values), max = Math.max(...values);
+  const span = max - min || 1;
+  const pts = values.map((v, i) => `${((i / (values.length - 1)) * (width - 2) + 1).toFixed(1)},${(height - 1 - ((v - min) / span) * (height - 2)).toFixed(1)}`).join(' ');
+  const up = values[values.length - 1] >= values[0];
+  return (
+    <svg width={width} height={height} className="inline-block align-middle" aria-label={`30-day price trend, ${up ? 'up' : 'down'}`}>
+      <polyline points={pts} fill="none" stroke={up ? '#34d399' : '#fb7185'} strokeWidth="1.5" strokeLinejoin="round" />
+    </svg>
+  );
+}

@@ -4,8 +4,12 @@ import { useMemo } from 'react';
 import { gameData } from '../data/gameData';
 import { fees } from '../engine/fees';
 import { aggregate, analyzeInventory } from '../engine/inventory';
-import { rankBuilds, type CandidateFilter, type FactoryCtx } from '../engine/manufacturing';
+import { rankMiningOptions, iskPerM3 } from '../engine/activities';
+import { collectAlerts } from '../engine/alerts';
+import { summarizeLedger } from '../engine/ledger';
+import { evaluateBlueprint, rankBuilds, type CandidateFilter, type FactoryCtx } from '../engine/manufacturing';
 import { currentFit } from '../engine/mining';
+import { evaluateWatch } from '../engine/watch';
 import { analyzePlanet } from '../engine/pi';
 import { plan } from '../engine/planner';
 import { HUBS, type OwnedBlueprint } from '../engine/types';
@@ -45,8 +49,11 @@ export function useCostIndex() {
     const d = gameData();
     const byName = settings.factory.systemName ? d.map.indexByName.get(settings.factory.systemName.toLowerCase()) : undefined;
     const systemId = byName != null ? d.map.ids[byName] : location?.systemId ?? HUBS[settings.hub].systemId;
-    return { systemId, index: prices.costIndices[systemId] ?? 0.03, known: prices.costIndices[systemId] != null };
-  }, [settings, prices.costIndices, location]);
+    return {
+      systemId, index: prices.costIndices[systemId] ?? 0.03, known: prices.costIndices[systemId] != null,
+      researchIndex: prices.researchIndices?.[systemId] ?? 0.02,
+    };
+  }, [settings, prices.costIndices, prices.researchIndices, location]);
 }
 
 export function useFactoryCtx(): FactoryCtx {
@@ -95,7 +102,58 @@ export function usePlanetReports(priceSide: 'buy' | 'sell' = 'buy') {
   return useMemo(() => planets.map((p) => analyzePlanet(gameData(), p, Date.now(), pc, priceSide)), [planets, pc, priceSide, minute]);
 }
 
+/** Everything you could mine (ore, moon, ice, gas) ranked by ISK/hour with your chosen fits. */
+export function useMiningOptions() {
+  const settings = useApp((s) => s.settings);
+  const skills = useApp((s) => s.character.skills);
+  const ship = useApp((s) => s.character.shipTypeId);
+  const pc = usePriceCtx();
+  return useMemo(() => rankMiningOptions(gameData(), skills, settings, pc, { fits: 'current', shipTypeId: ship }), [settings, skills, ship, pc]);
+}
+
+export function useLedgerSummary() {
+  const ledger = useApp((s) => s.character.miningLedger);
+  const settings = useApp((s) => s.settings);
+  const skills = useApp((s) => s.character.skills);
+  const ship = useApp((s) => s.character.shipTypeId);
+  const pc = usePriceCtx();
+  const options = useMiningOptions();
+  return useMemo(() => {
+    if (!ledger?.length) return null;
+    const d = gameData();
+    return summarizeLedger(d, ledger, {
+      valuePerUnit: (ore) => iskPerM3(d, ore, skills, settings, pc).perM3 * ore.vol,
+      m3PerHour: (a) => currentFit(d, skills, { ...settings, miningActivity: a }, ship)?.effectiveM3PerHour ?? null,
+      options: options.filter((o) => o.withinRisk),
+    });
+  }, [ledger, settings, skills, ship, pc, options]);
+}
+
+export function useWatchStatus() {
+  const rules = useApp((s) => s.settings.watchlist);
+  const prices = useApp((s) => s.prices);
+  const ctx = useFactoryCtx();
+  return useMemo(() => {
+    const d = gameData();
+    const byProduct = new Map(d.blueprints.map((b) => [b.product, b]));
+    return evaluateWatch(rules, prices, (typeId) => {
+      const bp = byProduct.get(typeId);
+      return bp ? evaluateBlueprint(d, bp, ctx).marginPct : null;
+    });
+  }, [rules, prices, ctx]);
+}
+
+export function useAlerts() {
+  const ch = useApp((s) => s.character);
+  const settings = useApp((s) => s.settings);
+  const watch = useWatchStatus();
+  const minute = Math.floor(Date.now() / 60000);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  return useMemo(() => collectAlerts(gameData(), ch, watch, settings), [ch.planets, ch.queue, ch.jobs, watch, settings, minute]);
+}
+
 export function usePlan() {
+  const ledger = useLedgerSummary();
   const ch = useApp((s) => s.character);
   const settings = useApp((s) => s.settings);
   const prices = useApp((s) => s.prices);
@@ -107,7 +165,8 @@ export function usePlan() {
     return plan({
       data: gameData(), skills: ch.skills, attrs: ch.attributes, queue: ch.queue, settings, prices, owned,
       costIndex: ci.index, piWeeklyPerPlanetMeasured: measured, planetsActive: reports.length,
+      ledgerHoursPerWeek: ledger?.hoursPerWeek ?? null,
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [ch.skills, ch.attributes, ch.queue, settings, prices, owned, ci.index, reports.length, reports.map((r) => Math.round(r.dailyValue / 1e5)).join()]);
+  }, [ch.skills, ch.attributes, ch.queue, settings, prices, owned, ci.index, reports.length, ledger?.hoursPerWeek, reports.map((r) => Math.round(r.dailyValue / 1e5)).join()]);
 }

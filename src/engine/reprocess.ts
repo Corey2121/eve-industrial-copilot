@@ -84,7 +84,7 @@ export function valueOre(data: GameData, ore: OreInfo, units: number, skills: Sk
   };
 }
 
-/** Base (uncompressed, non-variant) ores you could mine, one per family. */
-export function baseOres(data: GameData): OreInfo[] {
-  return data.ores.filter((o) => !o.compressed && o.name === o.family);
+/** Base (uncompressed, non-variant) ores/ice/gas you could mine, one per family. */
+export function baseOres(data: GameData, kinds?: OreInfo['kind'][]): OreInfo[] {
+  return data.ores.filter((o) => !o.compressed && o.id === o.baseId && (!kinds || kinds.includes(o.kind)));
 }

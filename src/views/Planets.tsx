@@ -1,3 +1,4 @@
+import { WatchStar } from '../components/WatchStar';
 import { useMemo, useState } from 'react';
 import { Badge, Countdown, Empty, Panel, Select, Stat, TypeIcon } from '../components/ui';
 import { gameData, typeName } from '../data/gameData';
@@ -90,7 +91,7 @@ export default function Planets() {
               <tbody>
                 {margins.filter((m) => !tierFilter || m.tier === tierFilter).slice(0, 60).map((m) => (
                   <tr key={m.schematicId}>
-                    <td><span className="flex items-center gap-2"><TypeIcon id={m.outputTypeId} size={16} />{m.name}</span></td>
+                    <td><span className="flex items-center gap-2"><TypeIcon id={m.outputTypeId} size={16} />{m.name}<WatchStar typeId={m.outputTypeId} /></span></td>
                     <td>P{m.tier}</td>
                     <td className={`num ${m.valueAddedPerHour > 0 ? 'text-emerald-400' : 'text-rose-400'}`}>{isk(m.valueAddedPerHour)}</td>
                     <td className={`num ${m.iskPerHourBuyInputs > 0 ? 'text-emerald-400' : 'text-slate-500'}`}>{isk(m.iskPerHourBuyInputs)}</td>

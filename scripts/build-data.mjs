@@ -66,6 +66,10 @@ const round = (v, d = 4) => (v == null ? null : Math.round(v * 10 ** d) / 10 ** 
 const CAT = { SHIP: 6, MODULE: 7, CHARGE: 8, BLUEPRINT: 9, SKILL: 16, COMMODITY: 17, DRONE: 18, ASTEROID: 25, PLANETARY: 43, PI_RAW: 42 };
 const MINERAL_GROUP = 18;
 const MINING_GROUPS = new Set([54, 464, 483]); // Mining Laser, Strip Miner, Frequency Mining Laser
+const GAS_MODULE_GROUPS = new Set([737, 4138]); // Gas Cloud Scoops (frigates), Gas Cloud Harvesters (barges)
+const GAS_GROUPS = new Set([711, 4168]); // Harvestable Cloud, Compressed Gas
+const MOON_ORE_GROUPS = new Set([1884, 1920, 1921, 1922, 1923]);
+const ICE_GROUP = 465;
 const MINING_UPGRADE_GROUP = 546;
 const MINING_HULL_GROUPS = new Set([463, 543, 1283]); // Mining Barge, Exhumer, Expedition Frigate
 const EXTRA_HULLS = new Set([32880, 89240, 89647]); // Venture, Pioneer, Pioneer Consortium Issue
@@ -75,6 +79,7 @@ const A = {
   duration: 73, miningAmount: 77, miningAmountBonus: 434, cpuPenalty: 1082,
   rank: 275, primary: 180, secondary: 181,
   oreHold: 1556, reprocessingSkillType: 790, metaGroup: 1692, techLevel: 422,
+  oreBasicType: 2711, iceCycleBonus: 780,
 };
 const REQ_ATTRS = [[182, 277], [183, 278], [184, 279], [1285, 1286], [1289, 1287], [1290, 1288]];
 // Ship bonus attributes we understand (see src/engine/mining.ts)
@@ -92,6 +97,19 @@ const HULL_BONUS_ATTRS = {
   5822: 'oreDestroyerDurationPct',
   3187: 'bargeHoldPct',
   3198: 'exhumerHoldPct',
+  // Ice
+  3178: 'roleIceDurationPct',
+  3167: 'expeditionFrigateIceDurationPct',
+  3240: 'miningFrigateIceDurationPct',
+  3182: 'bargeIceDurationPct',
+  3194: 'exhumerIceDurationPct',
+  // Gas
+  3239: 'roleGasYieldPct',
+  3225: 'roleGasDurationPct',
+  5952: 'roleGasDurationPctDestroyer',
+  3237: 'miningFrigateGasDurationPct',
+  3183: 'bargeGasDurationPct',
+  3226: 'exhumerGasDurationPct',
 };
 
 // Planet types → extractable P0 resources (game design, not in the SDE)
@@ -165,7 +183,8 @@ async function main() {
   const minerals = [...types.values()].filter((x) => x.group === MINERAL_GROUP && x.published && x.marketGroup)
     .sort((a, b) => a.id - b.id).map((x) => use(x.id));
 
-  // ---- Ores (asteroids incl. compressed, moon ore, ice)
+  // ---- Ores (asteroids incl. compressed, moon ore, ice, gas)
+  const oreKind = (ty) => (ty.group === ICE_GROUP ? 'ice' : MOON_ORE_GROUPS.has(ty.group) ? 'moon' : GAS_GROUPS.has(ty.group) ? 'gas' : 'asteroid');
   const reprocess = {};
   for (const r of t.invTypeMaterials) {
     const id = num(r.typeID);
@@ -175,14 +194,21 @@ async function main() {
   }
   const ores = [];
   for (const ty of types.values()) {
-    if (ty.cat !== CAT.ASTEROID || !ty.published || !reprocess[ty.id]) continue;
+    if (!ty.published) continue;
+    const isGas = GAS_GROUPS.has(ty.group) && ty.marketGroup;
+    if (!isGas && (ty.cat !== CAT.ASTEROID || !reprocess[ty.id])) continue;
     const compressed = ty.name.startsWith('Compressed ');
     const rawName = compressed ? ty.name.slice('Compressed '.length) : ty.name;
+    const kind = oreKind(ty);
+    const rawId = compressed ? (byName.get(rawName) ?? null) : ty.id;
+    const baseId = attr(ty.id, A.oreBasicType) ?? rawId ?? ty.id;
     ores.push({
-      id: use(ty.id), name: ty.name, family: groups.get(ty.group)?.name, compressed,
-      rawId: compressed ? (byName.get(rawName) ?? null) : ty.id,
+      id: use(ty.id), name: ty.name, kind, groupName: groups.get(ty.group)?.name,
+      family: kind === 'asteroid' ? groups.get(ty.group)?.name : types.get(baseId)?.name ?? rawName,
+      compressed, rawId, baseId,
       skill: attr(ty.id, A.reprocessingSkillType),
-      vol: ty.vol, portion: ty.portion,
+      vol: ty.vol,
+      portion: ty.portion,
     });
   }
   for (const o of ores) {
@@ -204,6 +230,7 @@ async function main() {
       id: use(ty.id), name: ty.name, group: groups.get(ty.group)?.name,
       hold: attr(ty.id, A.oreHold) ?? 0,
       lowSlots: attr(ty.id, 12) ?? 0,
+      hiSlots: attr(ty.id, A.hiSlots) ?? 0,
       turrets: isBarge ? attr(ty.id, A.hiSlots) ?? 2 : attr(ty.id, A.turretSlots) ?? 0,
       usesStrip: isBarge,
       ehp: Math.round((attr(ty.id, A.shield) ?? 0) + (attr(ty.id, A.armor) ?? 0) + (attr(ty.id, A.hp) ?? 0)),
@@ -214,26 +241,34 @@ async function main() {
   const modules = [];
   for (const ty of types.values()) {
     if (!ty.published) continue;
-    if (MINING_GROUPS.has(ty.group)) {
-      if (/ice|gas/i.test(ty.name)) continue;
+    if (MINING_GROUPS.has(ty.group) || GAS_MODULE_GROUPS.has(ty.group)) {
       const amt = attr(ty.id, A.miningAmount);
       const dur = attr(ty.id, A.duration);
-      if (!amt || !dur) continue;
+      if (!amt || !dur) continue; // abyssal modules have rolled stats
+      const activity = GAS_MODULE_GROUPS.has(ty.group) ? 'gas' : /ice/i.test(ty.name) ? 'ice' : 'ore';
       modules.push({
-        id: use(ty.id), name: ty.name, kind: 'miner', strip: /strip/i.test(ty.name),
+        id: use(ty.id), name: ty.name, kind: 'miner', activity,
+        // Strip miners, ice harvesters and gas harvesters fit mining barges/exhumers only
+        strip: ty.group === 464 || ty.group === 4138,
         deepCore: /deep core/i.test(ty.name), amount: amt, durationMs: dur, req: reqSkills(ty.id),
       });
     } else if (ty.group === MINING_UPGRADE_GROUP) {
+      if (/civilian/i.test(ty.name)) continue;
       const b = attr(ty.id, A.miningAmountBonus);
-      if (!b || /ice|harvester|civilian/i.test(ty.name)) continue;
-      modules.push({ id: use(ty.id), name: ty.name, kind: 'upgrade', bonusPct: b, req: reqSkills(ty.id) });
+      const ice = attr(ty.id, A.iceCycleBonus);
+      if (b) modules.push({ id: use(ty.id), name: ty.name, kind: 'upgrade', activity: 'ore', bonusPct: b, req: reqSkills(ty.id) });
+      else if (ice) modules.push({ id: use(ty.id), name: ty.name, kind: 'upgrade', activity: 'ice', bonusPct: ice, req: reqSkills(ty.id) });
     }
   }
 
   // ---- Blueprints (manufacturing, T1 + seeded/obtainable)
   console.log('Building blueprints...');
   const mfgTime = new Map();
-  for (const r of t.industryActivity) if (r.activityID === '1') mfgTime.set(num(r.typeID), num(r.time));
+  const meTime = new Map();
+  for (const r of t.industryActivity) {
+    if (r.activityID === '1') mfgTime.set(num(r.typeID), num(r.time));
+    if (r.activityID === '4') meTime.set(num(r.typeID), num(r.time)); // material efficiency research, level 1
+  }
   const mats = new Map();
   for (const r of t.industryActivityMaterials) {
     if (r.activityID !== '1') continue;
@@ -263,6 +298,7 @@ async function main() {
     const mineralShare = m.every(([id]) => mineralSet.has(id));
     blueprints.push({
       bp: use(bpId), product: use(productId), qty: num(r.quantity), time: mfgTime.get(bpId) ?? 0,
+      meTime: meTime.get(bpId) ?? null,
       mats: m.map(([id, q]) => [use(id), q]), skills: bpSkills.get(bpId) ?? [],
       mineralsOnly: mineralShare, bpoSeeded: Boolean(bp.marketGroup), bpoPrice: bp.basePrice,
       cat: categories.get(prod.cat), group: groups.get(prod.group)?.name,

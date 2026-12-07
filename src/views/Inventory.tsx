@@ -1,5 +1,8 @@
 import { useEffect, useMemo, useState } from 'react';
+import { HubCompare } from '../components/HubCompare';
 import { Badge, Empty, Panel, Select, Stat, Toggle, TypeIcon } from '../components/ui';
+import { WatchStar } from '../components/WatchStar';
+import { systemFromLocationName } from '../engine/hubs';
 import { gameData, typeName } from '../data/gameData';
 import type { AssetStack } from '../engine/types';
 import { formatDuration } from '../engine/skills';
@@ -11,6 +14,8 @@ const BEST_LABEL = { sellInstant: 'Sell ore now', sellList: 'List ore', reproces
 
 export default function Inventory() {
   const assets = useAssets();
+  const charLocation = useApp((s) => s.character.location);
+  const [hubWhat, setHubWhat] = useState<'ore' | 'minerals'>('ore');
   const manual = useApp((s) => s.manualAssets);
   const settings = useApp((s) => s.settings);
   const setSettings = useApp((s) => s.setSettings);
@@ -30,6 +35,16 @@ export default function Inventory() {
     assets.forEach((a) => m.set(a.locationId, a.locationName ?? `Location ${a.locationId}`));
     return [...m.entries()];
   }, [assets]);
+
+  const fromSystemId = useMemo(() => {
+    const d = gameData();
+    const stack = assets.find((a) => location === 'all' || a.locationId === location);
+    return stack?.systemId ?? systemFromLocationName(d, stack?.locationName) ?? charLocation?.systemId ?? null;
+  }, [assets, location, charLocation]);
+  const hubItems = useMemo(() => {
+    if (hubWhat === 'minerals') return Object.entries(report.pool).filter(([, q]) => q > 0).map(([id, q]) => ({ typeId: +id, qty: q }));
+    return [...report.ore.map((v) => ({ typeId: v.ore.id, qty: v.units })), ...report.minerals.map((m) => ({ typeId: m.typeId, qty: m.qty }))];
+  }, [report, hubWhat]);
 
   const t = report.totals;
   const bestSell = Math.max(t.sellOreInstant, t.reprocessInstant, t.bestPerStack);
@@ -74,7 +89,7 @@ export default function Inventory() {
                 {report.ore.map((v) => (
                   <tr key={v.ore.id}>
                     <td>
-                      <span className="flex items-center gap-2"><TypeIcon id={v.ore.id} />{v.ore.name}</span>
+                      <span className="flex items-center gap-2"><TypeIcon id={v.ore.id} />{v.ore.name}<WatchStar typeId={v.ore.id} suggest={{ sellAbove: (v.sellInstant / Math.max(1, v.units)) / 0.92 }} /></span>
                       {v.priceSource === 'compressed' && <span className="text-[10px] text-slate-500">priced as compressed</span>}
                       {v.priceSource === 'none' && <span className="text-[10px] text-rose-400">no market price</span>}
                     </td>
@@ -160,6 +175,15 @@ export default function Inventory() {
           </table>
         </Panel>
       </div>
+
+      {(report.ore.length > 0 || report.minerals.length > 0) && (
+        <Panel title="Sell at another hub?" right={
+          <Select<'ore' | 'minerals'> value={hubWhat} onChange={setHubWhat} className="!w-56"
+            options={[['ore', 'Ore & minerals as they are'], ['minerals', 'Minerals after reprocessing']]} />
+        }>
+          <HubCompare items={hubItems} fromSystemId={fromSystemId} label={hubWhat === 'ore' ? 'this ore' : 'these minerals'} />
+        </Panel>
+      )}
 
       {pasting && <PasteDialog onClose={() => setPasting(false)} />}
     </div>

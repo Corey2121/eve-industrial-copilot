@@ -1,5 +1,6 @@
 import type { GameData } from '../data/gameData';
-import type { AssetStack, Attributes, CharacterData, IndustryJob, OwnedBlueprint, Planet, QueueEntry, Skills } from '../engine/types';
+import { systemFromLocationName } from '../engine/hubs';
+import type { AssetStack, Attributes, CharacterData, IndustryJob, LedgerEntry, OwnedBlueprint, Planet, QueueEntry, Skills } from '../engine/types';
 import { esiGet, esiGetAll, esiPost, EsiError } from './client';
 
 export async function fetchSkills(id: number): Promise<{ skills: Skills; totalSp: number }> {
@@ -60,9 +61,14 @@ export async function fetchAssets(id: number, data: GameData): Promise<AssetStac
   }
   const stacks = [...agg.values()];
   const names = await resolveLocationNames([...new Set(stacks.map((s) => s.locationId))]);
-  stacks.forEach((s) => (s.locationName = names.get(s.locationId)));
+  stacks.forEach((s) => {
+    s.locationName = names.get(s.locationId);
+    s.systemId = structureSystems.get(s.locationId) ?? systemFromLocationName(data, s.locationName) ?? undefined;
+  });
   return stacks;
 }
+
+const structureSystems = new Map<number, number>();
 
 export async function resolveLocationNames(ids: number[]): Promise<Map<number, string>> {
   const out = new Map<number, string>();
@@ -76,8 +82,9 @@ export async function resolveLocationNames(ids: number[]): Promise<Map<number, s
   const structures = ids.filter((i) => i > 1_000_000_000_000);
   await Promise.all(structures.map(async (sid) => {
     try {
-      const s = await esiGet<{ name: string }>(`/universe/structures/${sid}/`, true);
+      const s = await esiGet<{ name: string; solar_system_id?: number }>(`/universe/structures/${sid}/`, true);
       out.set(sid, s.name);
+      if (s.solar_system_id) structureSystems.set(sid, s.solar_system_id);
     } catch {
       out.set(sid, `Structure ${sid}`);
     }
@@ -159,6 +166,12 @@ export async function fetchMiningFit(id: number, data: GameData, shipTypeId: num
     if (e instanceof EsiError && e.status === 403) return null;
     throw e;
   }
+}
+
+/** Personal mining ledger (last 30 days, ESI updates it about every 10 minutes). */
+export async function fetchMiningLedger(id: number): Promise<LedgerEntry[]> {
+  const r = await esiGetAll<{ date: string; quantity: number; solar_system_id: number; type_id: number }>(`/characters/${id}/mining/`, true);
+  return r.map((e) => ({ date: e.date, typeId: e.type_id, quantity: e.quantity, systemId: e.solar_system_id }));
 }
 
 export async function setWaypoint(systemId: number) {

@@ -1,11 +1,14 @@
 import { useState } from 'react';
-import { Field, NumberInput, Panel, Select } from '../components/ui';
-import { gameData } from '../data/gameData';
+import { Field, NumberInput, Panel, Select, Sparkline, Toggle } from '../components/ui';
+import { gameData, typeName } from '../data/gameData';
+import { WATCH_LABEL } from '../engine/watch';
+import { notificationPermission, requestNotifications } from '../lib/notify';
+import { isk } from '../lib/format';
 import { getClientId, redirectUri, SCOPES } from '../esi/auth';
 import { refineryBase } from '../engine/reprocess';
 import { DEFAULT_SETTINGS, HUBS, type HubId, type Rig, type Settings, type Space } from '../engine/types';
 import { useApp } from '../store/app';
-import { useCostIndex, useFees } from '../store/derived';
+import { useCostIndex, useFees, useWatchStatus } from '../store/derived';
 
 const SPACE: [Space, string][] = [['hs', 'High-sec'], ['ls', 'Low-sec'], ['ns', 'Null-sec / WH']];
 const RIG: [Rig, string][] = [['none', 'No rig'], ['t1', 'T1 rig'], ['t2', 'T2 rig']];
@@ -126,12 +129,79 @@ export default function SettingsView() {
         </div>
       </Panel>
 
+      <AlertsPanel />
+      <WatchlistPanel />
+
       <Panel title="Data">
         <div className="text-xs space-y-2 text-slate-400">
           <p>Static game data generated {new Date(gameData().meta.generatedAt).toLocaleString()} ({gameData().meta.counts.blueprints} blueprints, {gameData().meta.counts.systems} systems). Regenerate after a game patch with <code className="text-sky-300">npm run data -- --fresh</code>.</p>
-          <button className="eve-btn" onClick={() => { if (confirm('Reset all settings to defaults?')) setSettings(DEFAULT_SETTINGS); }}>Reset settings</button>
+          <button className="eve-btn" onClick={() => { if (confirm('Reset all settings to defaults? (Your watchlist is kept.)')) setSettings({ ...DEFAULT_SETTINGS, watchlist: settings.watchlist }); }}>Reset settings</button>
         </div>
       </Panel>
     </div>
+  );
+}
+
+function AlertsPanel() {
+  const settings = useApp((s) => s.settings);
+  const setSettings = useApp((s) => s.setSettings);
+  const notify = useApp((s) => s.notify);
+  const [perm, setPerm] = useState(notificationPermission());
+  const n = settings.notifications;
+  const setN = (p: Partial<Settings['notifications']>) => setSettings({ notifications: { ...n, ...p } });
+  const enable = async (on: boolean) => {
+    if (on && perm !== 'granted') {
+      const p = await requestNotifications();
+      setPerm(p);
+      if (p !== 'granted') { notify(p === 'unsupported' ? 'This browser does not support notifications.' : 'Notifications were blocked — allow them for this site in your browser settings.', 'warn'); return; }
+    }
+    setN({ enabled: on });
+  };
+  return (
+    <Panel title="Alerts & notifications">
+      <div className="space-y-2.5 text-xs">
+        <Toggle checked={n.enabled && perm === 'granted'} onChange={(v) => void enable(v)} label="Browser notifications" />
+        <div className="grid grid-cols-2 gap-2 pl-1">
+          <Toggle checked={n.extractors} onChange={(v) => setN({ extractors: v })} label="PI extractor ending / stopped" />
+          <Toggle checked={n.skills} onChange={(v) => setN({ skills: v })} label="Skill finished" />
+          <Toggle checked={n.jobs} onChange={(v) => setN({ jobs: v })} label="Industry job ready" />
+          <Toggle checked={n.watchlist} onChange={(v) => setN({ watchlist: v })} label="Watchlist price hit" />
+        </div>
+        <p className="text-[11px] text-slate-500">
+          Alerts are checked every minute while the app is open — a background tab or the installed app window is fine, but nothing fires
+          once it's closed (there's no server). Install it from your browser's menu ("Install app" / "Add to Home Screen") to keep it handy.
+          With notifications off you still get the same alerts as in-app messages.
+        </p>
+        {perm === 'denied' && <p className="text-[11px] text-amber-300">Notifications are blocked for this site in your browser.</p>}
+      </div>
+    </Panel>
+  );
+}
+
+function WatchlistPanel() {
+  const settings = useApp((s) => s.settings);
+  const setSettings = useApp((s) => s.setSettings);
+  const status = useWatchStatus();
+  return (
+    <Panel title="Price watchlist">
+      {status.length === 0 ? (
+        <p className="text-xs text-slate-500">Nothing watched yet. Click ☆ next to an item in the Manufacturing, Ore & Inventory, Mining or Planets tables to add an alert.</p>
+      ) : (
+        <table className="eve-table">
+          <thead><tr><th>Item</th><th>Alert when</th><th className="num">Now</th><th>30d</th><th></th></tr></thead>
+          <tbody>
+            {status.map((w) => (
+              <tr key={w.rule.id} className={w.triggered ? 'bg-emerald-500/10' : ''}>
+                <td>{typeName(w.rule.typeId)}</td>
+                <td className="text-slate-400">{WATCH_LABEL[w.rule.kind]} {w.rule.kind === 'marginAbove' ? `${w.rule.value}%` : isk(w.rule.value)}</td>
+                <td className={`num ${w.triggered ? 'text-emerald-400 font-semibold' : ''}`}>{w.current == null ? '—' : w.rule.kind === 'marginAbove' ? `${w.current.toFixed(0)}%` : isk(w.current)}</td>
+                <td><Sparkline values={w.series} width={64} height={16} /></td>
+                <td><button className="text-rose-300 text-[11px]" onClick={() => setSettings({ watchlist: settings.watchlist.filter((r) => r.id !== w.rule.id) })}>remove</button></td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+    </Panel>
   );
 }

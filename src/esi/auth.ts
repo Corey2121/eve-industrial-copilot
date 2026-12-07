@@ -14,6 +14,7 @@ export const SCOPES = [
   'esi-characters.read_blueprints.v1',
   'esi-industry.read_character_jobs.v1',
   'esi-universe.read_structures.v1',
+  'esi-industry.read_character_mining.v1',
 ];
 
 const SSO = 'https://login.eveonline.com/v2/oauth';
