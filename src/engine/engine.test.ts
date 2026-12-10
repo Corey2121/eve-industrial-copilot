@@ -4,9 +4,9 @@ import { beforeAll, describe, expect, it } from 'vitest';
 import { buildGameData, setGameData, type GameData } from '../data/gameData';
 import { fees } from './fees';
 import { analyzeInventory } from './inventory';
-import { materialQty, rankBuilds, type FactoryCtx } from './manufacturing';
+import { evaluateBlueprint, materialQty, paybackWeeks, rankBuilds, type FactoryCtx } from './manufacturing';
 import { bestFit, computeFit, minersFor } from './mining';
-import { plan, type PlannerInput } from './planner';
+import { plan, weeklyModel, type PlannerInput } from './planner';
 import { oreYield, refineryBase, valueOre } from './reprocess';
 import { missingSteps, SKILL, spForLevel, stepLabel } from './skills';
 import { scanSystems } from './systems';
@@ -129,6 +129,31 @@ describe('planner', () => {
     expect(second.steps.some((s) => s.title.startsWith('Mining → IV'))).toBe(false);
     expect(second.steps.some((s) => s.title.startsWith('Mining → V'))).toBe(true);
     expect(second.now.total).toBeGreaterThan(first.now.total);
+  });
+});
+
+describe('blueprint payback', () => {
+  it("charges a blueprint you'd have to buy, but not one you own", () => {
+    const hob = data.blueprints.find((b) => data.types.get(b.product)?.name === 'Hobgoblin I')!;
+    const skills = sk({ [SKILL.INDUSTRY]: 5, [SKILL.MASS_PRODUCTION]: 4, 3436: 5, 3437: 5 });
+    const inp = (payback: number, owned = new Map()): PlannerInput => ({
+      data, skills, attrs: { intelligence: 20, memory: 20, perception: 20, willpower: 20, charisma: 19 }, queue: [],
+      settings: { ...DEFAULT_SETTINGS, bpoPaybackWeeks: payback }, prices: prices(), owned, costIndex: 0.02, piWeeklyPerPlanetMeasured: null, planetsActive: 0,
+    });
+    const own = new Map([[hob.bp, { typeId: hob.bp, me: 10, te: 20, runs: -1, quantity: 1 }]]);
+    const owned = weeklyModel(inp(1, own), skills).manufacturing;
+    const slow = weeklyModel(inp(52), skills).manufacturing;
+    const fast = weeklyModel(inp(1), skills).manufacturing;
+    expect(owned).toBeGreaterThan(0);
+    expect(weeklyModel(inp(52, own), skills).manufacturing).toBeCloseTo(owned); // owning it: payback window is irrelevant
+    expect(slow).toBeLessThan(owned);
+    expect(fast).toBeLessThan(slow);
+
+    const ctx: FactoryCtx = { prices: prices(), fees: fees(DEFAULT_SETTINGS, skills), settings: DEFAULT_SETTINGS, skills, costIndex: 0.02, owned: new Map() };
+    const e = evaluateBlueprint(data, hob, ctx);
+    expect(e.bpoCost).toBeGreaterThan(0);
+    expect(paybackWeeks(e, ctx)).toBeGreaterThan(0);
+    expect(paybackWeeks(evaluateBlueprint(data, hob, { ...ctx, owned: own }), ctx)).toBeNull();
   });
 });
 

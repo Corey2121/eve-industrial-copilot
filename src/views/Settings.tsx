@@ -123,6 +123,9 @@ export default function SettingsView() {
             <Field label="Mining hours / week"><NumberInput value={settings.miningHoursPerWeek} onChange={(v) => setSettings({ miningHoursPerWeek: v ?? 0 })} /></Field>
             <Field label="Job hours / slot / week"><NumberInput value={settings.mfgSlotHoursPerWeek} onChange={(v) => setSettings({ mfgSlotHoursPerWeek: v ?? 0 })} /></Field>
           </div>
+          <Field label="Blueprint payback (weeks)" hint="Blueprints you don't own are charged their price spread over this many weeks in the weekly estimate">
+            <NumberInput value={settings.bpoPaybackWeeks} onChange={(v) => setSettings({ bpoPaybackWeeks: Math.max(1, v ?? 4) })} />
+          </Field>
           <Field label="PI value per planet / week (blank = measured from your colonies)">
             <NumberInput value={settings.piWeeklyIskPerPlanet} step={1_000_000} onChange={(v) => setSettings({ piWeeklyIskPerPlanet: v })} />
           </Field>

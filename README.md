@@ -58,6 +58,7 @@ src/engine/oreZones.ts   where ores spawn: game knowledge not in the SDE, edit a
 
 - Prices are the hub's 5% percentile (Fuzzwork), which resists bait orders. Minerals you produce are valued at what you'd get selling them, so build profit means *extra* ISK over selling minerals.
 - The base sales tax (7.5%) and broker fee (3%) are editable in Settings in case CCP changes them.
+- The weekly estimate charges a blueprint you don't own its NPC price spread over a payback window (default 4 weeks, in Settings → Planner), so a build only counts if it still earns after buying the blueprint. Only your character's blueprints are read, not corp hangars. The Manufacturing tab shows how many weeks each unowned blueprint takes to pay back.
 - Build plans only include items with known traded volume, capped at *market share × days of sales* (default 10% of 7 days).
 - Moon ore needs access to a corp moon drill, so the planner only counts it when you tick "I can mine my corp's moon fractures" in the Mining tab. High-sec moons are treated as ubiquitous (R4) only.
 - Ice fields follow faction space, and gas sites are region-specific signatures. The system finder narrows by security and region, but you still need to confirm with your scanner. Gas Cloud Harvesting is modelled as one harvester per level.
