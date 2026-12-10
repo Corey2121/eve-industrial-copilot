@@ -166,6 +166,7 @@ function AlertsPanel() {
           <Toggle checked={n.skills} onChange={(v) => setN({ skills: v })} label="Skill finished" />
           <Toggle checked={n.jobs} onChange={(v) => setN({ jobs: v })} label="Industry job ready" />
           <Toggle checked={n.watchlist} onChange={(v) => setN({ watchlist: v })} label="Watchlist price hit" />
+          <Toggle checked={n.orders} onChange={(v) => setN({ orders: v })} label="Market order undercut / outbid" />
         </div>
         <p className="text-[11px] text-slate-500">
           Alerts are checked every minute while the app is open — a background tab or the installed app window is fine, but nothing fires

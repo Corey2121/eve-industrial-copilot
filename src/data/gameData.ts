@@ -85,6 +85,14 @@ export interface BlueprintInfo {
   group: string;
 }
 
+export interface ImplantInfo {
+  id: number;
+  name: string;
+  slot: number | null;
+  bonus: Partial<Record<'perception' | 'memory' | 'willpower' | 'intelligence' | 'charisma', number>>;
+  market: boolean;
+}
+
 export interface Schematic {
   name: string;
   cycle: number;
@@ -107,6 +115,7 @@ export interface GameData {
   moduleById: Map<number, ModuleInfo>;
   blueprints: BlueprintInfo[];
   blueprintByBp: Map<number, BlueprintInfo>;
+  implantById: Map<number, ImplantInfo>;
   pi: {
     schematics: Map<number, Schematic>;
     schematicByOutput: Map<number, number>;
@@ -150,7 +159,7 @@ export async function loadGameData(): Promise<GameData> {
     getJson<Record<string, SkillInfo>>('skills'),
     getJson<{
       minerals: number[]; ores: OreInfo[]; reprocess: Record<string, [number, number][]>;
-      hulls: HullInfo[]; modules: ModuleInfo[]; blueprints: BlueprintInfo[];
+      hulls: HullInfo[]; modules: ModuleInfo[]; blueprints: BlueprintInfo[]; implants?: ImplantInfo[];
     }>('industry'),
     getJson<{ schematics: Record<string, Schematic>; piTypes: Record<string, number>; planetResources: Record<string, number[]> }>('pi'),
     getJson<{ regions: Record<string, string>; systems: [number, string, number, number][]; adj: number[][] }>('map'),
@@ -164,7 +173,7 @@ export function buildGameData(
   meta: GameData['meta'],
   typesRaw: Record<string, [string, number, number, string, number]>,
   skillsRaw: Record<string, SkillInfo>,
-  industry: { minerals: number[]; ores: OreInfo[]; reprocess: Record<string, [number, number][]>; hulls: HullInfo[]; modules: ModuleInfo[]; blueprints: BlueprintInfo[] },
+  industry: { minerals: number[]; ores: OreInfo[]; reprocess: Record<string, [number, number][]>; hulls: HullInfo[]; modules: ModuleInfo[]; blueprints: BlueprintInfo[]; implants?: ImplantInfo[] },
   pi: { schematics: Record<string, Schematic>; piTypes: Record<string, number>; planetResources: Record<string, number[]> },
   map: { regions: Record<string, string>; systems: [number, string, number, number][]; adj: number[][] },
 ): GameData {
@@ -206,6 +215,7 @@ export function buildGameData(
     moduleById: new Map(industry.modules.map((m) => [m.id, m])),
     blueprints: industry.blueprints,
     blueprintByBp: new Map(industry.blueprints.map((b) => [b.bp, b])),
+    implantById: new Map((industry.implants ?? []).map((i) => [i.id, i])),
     pi: {
       schematics,
       schematicByOutput,

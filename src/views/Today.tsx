@@ -24,6 +24,8 @@ export default function Today() {
   const watch = useWatchStatus();
   const triggered = watch.filter((w) => w.triggered);
   const ledger = useLedgerSummary();
+  const orderStatus = useApp((s) => s.orderStatus);
+  const undercut = Object.values(orderStatus).filter((o) => o.undercut);
   const hoursSource = useApp((s) => s.settings.miningHoursSource);
   const watchIds = useMemo(() => watch.map((w) => w.rule.typeId), [watch]);
   useEffect(() => { if (watchIds.length) void loadHistory(watchIds); }, [watchIds, loadHistory]);
@@ -68,6 +70,13 @@ export default function Today() {
             ))}
           </ul>
         </Panel>
+      )}
+
+      {undercut.length > 0 && (
+        <div className="eve-panel rounded-xl p-3 text-xs text-rose-200 flex flex-wrap gap-3 justify-between items-center">
+          <span>{undercut.length} market order{undercut.length > 1 ? 's' : ''} undercut or outbid: {undercut.slice(0, 3).map((o) => typeName(o.order.typeId)).join(', ')}{undercut.length > 3 ? '…' : ''}</span>
+          <button className="eve-btn" onClick={() => setTab('market')}>Market →</button>
+        </div>
       )}
 
       {ledger?.suggestion && (

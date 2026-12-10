@@ -10,6 +10,8 @@ import { summarizeLedger } from '../engine/ledger';
 import { evaluateBlueprint, rankBuilds, type CandidateFilter, type FactoryCtx } from '../engine/manufacturing';
 import { currentFit } from '../engine/mining';
 import { evaluateWatch } from '../engine/watch';
+import { walletReport } from '../engine/wallet';
+import { attributeAdvice, combinePlan } from '../engine/skillplan';
 import { analyzePlanet } from '../engine/pi';
 import { plan } from '../engine/planner';
 import { HUBS, type OwnedBlueprint } from '../engine/types';
@@ -147,9 +149,13 @@ export function useAlerts() {
   const ch = useApp((s) => s.character);
   const settings = useApp((s) => s.settings);
   const watch = useWatchStatus();
+  const orderStatus = useApp((s) => s.orderStatus);
   const minute = Math.floor(Date.now() / 60000);
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  return useMemo(() => collectAlerts(gameData(), ch, watch, settings), [ch.planets, ch.queue, ch.jobs, watch, settings, minute]);
+  return useMemo(
+    () => collectAlerts(gameData(), ch, watch, settings, Date.now(), Object.values(orderStatus)),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [ch.planets, ch.queue, ch.jobs, watch, settings, minute, orderStatus],
+  );
 }
 
 export function usePlan() {
@@ -169,4 +175,23 @@ export function usePlan() {
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [ch.skills, ch.attributes, ch.queue, settings, prices, owned, ci.index, reports.length, ledger?.hoursPerWeek, reports.map((r) => Math.round(r.dailyValue / 1e5)).join()]);
+}
+
+export function useWalletReport() {
+  const wallet = useApp((s) => s.character.wallet);
+  const ctx = useFactoryCtx();
+  return useMemo(() => (wallet ? walletReport(gameData(), wallet, ctx) : null), [wallet, ctx]);
+}
+
+/** Remap / implant advice for the first `topN` recommended plan items. */
+export function useAttributeAdvice(topN: number) {
+  const plan = usePlan();
+  const ch = useApp((s) => s.character);
+  const prices = useApp((s) => s.prices);
+  const alpha = useApp((s) => s.settings.alphaClone);
+  return useMemo(() => {
+    const steps = combinePlan(plan.steps.slice(0, topN).map((s) => s.steps));
+    return attributeAdvice(gameData(), ch.skills, ch.attributes, ch.implants ?? [], steps,
+      (id) => prices.quotes[id]?.sell || null, alpha);
+  }, [plan, topN, ch.skills, ch.attributes, ch.implants, prices, alpha]);
 }

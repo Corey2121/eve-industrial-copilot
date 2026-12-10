@@ -4,7 +4,8 @@ import { gameData } from '../data/gameData';
 import { SKILL, formatDuration, lvl, stepLabel } from '../engine/skills';
 import { isk } from '../lib/format';
 import { useApp } from '../store/app';
-import { usePlan } from '../store/derived';
+import { useAttributeAdvice, usePlan } from '../store/derived';
+import { ATTRS, ATTR_SLOT, combinePlan, exportPlan } from '../engine/skillplan';
 
 const EDITABLE = [
   SKILL.MINING, SKILL.ASTROGEOLOGY, SKILL.MINING_UPGRADES, SKILL.MINING_FRIGATE, SKILL.MINING_DESTROYER, SKILL.MINING_BARGE,
@@ -79,6 +80,8 @@ export default function SkillsView() {
             <button className="eve-btn mt-3" onClick={() => setShowAll(!showAll)}>{showAll ? 'Show top 10' : `Show all ${plan.steps.length}`}</button>
           )}
         </Panel>
+
+        <ExportAndAttributes />
       </div>
 
       <div className="space-y-4">
@@ -129,6 +132,89 @@ export default function SkillsView() {
           </div>
         </Panel>
       </div>
+    </div>
+  );
+}
+
+const PLAN_SIZES: [number, string][] = [[3, 'Top 3'], [5, 'Top 5'], [10, 'Top 10'], [999, 'Everything']];
+const ATTR_LABEL: Record<string, string> = { perception: 'Perception', memory: 'Memory', willpower: 'Willpower', intelligence: 'Intelligence', charisma: 'Charisma' };
+
+function ExportAndAttributes() {
+  const d = gameData();
+  const plan = usePlan();
+  const ch = useApp((s) => s.character);
+  const notify = useApp((s) => s.notify);
+  const [topN, setTopN] = useState(5);
+  const [roman, setRoman] = useState(false);
+  const advice = useAttributeAdvice(topN);
+  const steps = combinePlan(plan.steps.slice(0, topN).map((s) => s.steps));
+  const text = exportPlan(d, steps, roman);
+  const copy = async () => {
+    try { await navigator.clipboard.writeText(text); notify(`Copied ${steps.length} skill levels — paste into EVE's skill queue or Skill Plans → Import`); }
+    catch { notify('Clipboard blocked — select the text and copy it manually', 'warn'); }
+  };
+  const remapAt = ch.remap?.availableAt ? Date.parse(ch.remap.availableAt) : null;
+  const remapNow = !remapAt || remapAt <= Date.now();
+  const days = (s: number) => `${(s / 86400).toFixed(1)} days`;
+
+  return (
+    <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+      <Panel title="Export the plan to EVE" right={
+        <select className="eve-input !w-32" value={topN} onChange={(e) => setTopN(Number(e.target.value))}>
+          {PLAN_SIZES.map(([n, l]) => <option key={n} value={n}>{l}</option>)}
+        </select>
+      }>
+        <p className="text-[11px] text-slate-400 mb-2">
+          {steps.length} skill levels, prerequisites first · {formatDuration(advice.currentSeconds)} at your current attributes.
+          In EVE: open the skill queue and press Ctrl+V, or Character → Skill Plans → Import from clipboard.
+        </p>
+        <textarea readOnly className="eve-input w-full h-40 font-mono text-[11px]" value={text} onFocus={(e) => e.currentTarget.select()} />
+        <div className="flex items-center gap-3 mt-2">
+          <button className="eve-btn-primary" disabled={!steps.length} onClick={() => void copy()}>Copy to clipboard</button>
+          <label className="inline-flex items-center gap-1.5 text-[11px] text-slate-400"><input type="checkbox" checked={roman} onChange={(e) => setRoman(e.target.checked)} /> Roman numerals (IV instead of 4)</label>
+        </div>
+      </Panel>
+
+      <Panel title="Attributes for this plan">
+        <div className="text-[11px] text-slate-400 mb-2">
+          Plan leans on {advice.weights.slice(0, 2).map((w) => `${ATTR_LABEL[w.attr]} (${Math.round(w.share * 100)}%)`).join(' and ') || '—'}.
+        </div>
+        <table className="eve-table mb-3">
+          <thead><tr><th>Attribute</th><th className="num">Base</th><th className="num">With implants</th>{advice.remap && <th className="num">Best remap</th>}</tr></thead>
+          <tbody>
+            {ATTRS.map((a) => (
+              <tr key={a}>
+                <td>{ATTR_LABEL[a]}</td>
+                <td className="num">{advice.base[a]}</td>
+                <td className="num">{advice.effective[a]}</td>
+                {advice.remap && <td className={`num ${advice.remap.base[a] > advice.base[a] ? 'text-emerald-400' : advice.remap.base[a] < advice.base[a] ? 'text-slate-500' : ''}`}>{advice.remap.base[a]}</td>}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+        {advice.remap ? (
+          <p className="text-xs text-emerald-200 mb-2">
+            Remapping saves <b>{days(advice.remap.saved)}</b> ({formatDuration(advice.currentSeconds)} → {formatDuration(advice.remap.seconds)}).{' '}
+            {ch.isDemo ? '' : remapNow ? <span className="text-emerald-300">You have a remap available now.</span>
+              : <span className="text-slate-400">Next yearly remap {new Date(remapAt!).toLocaleDateString()}{ch.remap?.bonusRemaps ? `, or use one of your ${ch.remap.bonusRemaps} bonus remaps` : ''}.</span>}
+            {' '}<span className="text-slate-400">A remap locks for a year — worth it when your next months of training lean the same way.</span>
+          </p>
+        ) : <p className="text-xs text-slate-400 mb-2">Your attributes already suit this plan — a remap would save under an hour.</p>}
+        {advice.implants.length > 0 && (
+          <>
+            <div className="text-[11px] text-slate-400 mb-1">Training implants worth plugging in{advice.remap ? ' (after the remap)' : ''}:</div>
+            <ul className="text-xs space-y-1">
+              {advice.implants.slice(0, 3).map((i) => (
+                <li key={i.attr} className="flex justify-between gap-2">
+                  <span>Slot {ATTR_SLOT[i.attr]}: <span className="text-white">{i.name}</span> <span className="text-slate-500">+{i.bonus} {ATTR_LABEL[i.attr]}</span></span>
+                  <span className="text-right"><span className="text-emerald-400">−{days(i.saved)}</span> <span className="text-slate-400">· {i.price != null ? isk(i.price) : 'no price'}</span></span>
+                </li>
+              ))}
+            </ul>
+            <p className="text-[10px] text-slate-500 mt-1">Picked by ISK per day of training saved. Implants are lost if your pod dies — use a jump clone if you fly risky.</p>
+          </>
+        )}
+      </Panel>
     </div>
   );
 }

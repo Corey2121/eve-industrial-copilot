@@ -1,23 +1,25 @@
 // Things worth interrupting you for. Each alert has a stable key so it's delivered once.
 
 import type { GameData } from '../data/gameData';
+import type { OrderStatus } from './orders';
 import type { WatchStatus } from './watch';
 import type { CharacterData, Settings } from './types';
 
-export type AlertKind = 'extractors' | 'skills' | 'jobs' | 'watchlist';
+export type AlertKind = 'extractors' | 'skills' | 'jobs' | 'watchlist' | 'orders';
 
 export interface Alert {
   key: string;
   kind: AlertKind;
   title: string;
   body: string;
-  tab: 'planets' | 'skills' | 'industry' | 'today';
+  tab: 'planets' | 'skills' | 'industry' | 'today' | 'market';
 }
 
 const SOON_MS = 2 * 3600e3;
 
 export function collectAlerts(
   data: GameData, ch: Pick<CharacterData, 'planets' | 'queue' | 'jobs'>, watch: WatchStatus[], settings: Settings, now = Date.now(),
+  orders: OrderStatus[] = [],
 ): Alert[] {
   const on = settings.notifications;
   const out: Alert[] = [];
@@ -54,6 +56,18 @@ export function collectAlerts(
       if (!w.triggered || w.current == null) continue;
       const v = w.rule.kind === 'marginAbove' ? `${w.current.toFixed(0)}%` : `${Math.round(w.current).toLocaleString()} ISK`;
       out.push({ key: `watch:${w.rule.id}`, kind: 'watchlist', title: `Watchlist: ${name(w.rule.typeId)}`, body: `${w.condition} ${w.rule.kind === 'marginAbove' ? `${w.rule.value}%` : w.rule.value.toLocaleString()} — now ${v}.`, tab: 'today' });
+    }
+  }
+  if (on.orders) {
+    for (const o of orders) {
+      if (!o.undercut || o.competitor == null) continue;
+      // keyed on the competing price, so each new undercut notifies once
+      out.push({
+        key: `order:${o.order.orderId}:${o.competitor}`, kind: 'orders',
+        title: o.order.isBuy ? 'Buy order outbid' : 'Sell order undercut',
+        body: `${name(o.order.typeId)}: ${o.order.isBuy ? 'top bid is' : 'cheapest seller at'} ${o.competitor.toLocaleString()} ISK vs your ${o.order.price.toLocaleString()}.`,
+        tab: 'market',
+      });
     }
   }
   return out;

@@ -3,10 +3,12 @@ import { persist } from 'zustand/middleware';
 import { gameData, loadGameData } from '../data/gameData';
 import { beginLogin, completeLoginFromUrl, loadSession, logout as clearSession, type AuthSession } from '../esi/auth';
 import {
-  DEMO_CHARACTER, fetchAssets, fetchAttributes, fetchBlueprints, fetchJobs, fetchMiningFit, fetchMiningLedger, fetchPlanets,
+  DEMO_CHARACTER, fetchAssets, fetchAttributes, fetchBlueprints, fetchImplants, fetchJobs, fetchMiningFit, fetchMiningLedger, fetchOrders,
+  fetchPlanets, fetchRegionOrders, fetchWallet,
   fetchQueue, fetchShipAndLocation, fetchSkills,
 } from '../esi/character';
-import { buildDemoLedger, buildDemoPlanets } from './demo';
+import { buildDemoLedger, buildDemoOrders, buildDemoPlanets, buildDemoWallet } from './demo';
+import { assessOrder, priceTick, type OrderStatus } from '../engine/orders';
 import { fetchAllHubQuotes, fetchHistory, fetchPriceBook, lastPriceBook } from '../market/prices';
 import {
   DEFAULT_SETTINGS, EMPTY_PRICES, type AssetStack, type CharacterData, type HubId, type PriceBook, type Quote, type Settings,
@@ -14,9 +16,11 @@ import {
 
 const demoCharacter = (): CharacterData => ({
   ...DEMO_CHARACTER, planets: buildDemoPlanets(gameData(), Date.now()), miningLedger: buildDemoLedger(gameData(), Date.now()),
+  orders: buildDemoOrders(Date.now()), wallet: buildDemoWallet(gameData(), Date.now()),
 });
 
-export type Tab = 'today' | 'inventory' | 'mining' | 'industry' | 'planets' | 'skills' | 'settings';
+export const TAB_IDS = ['today', 'inventory', 'mining', 'industry', 'market', 'planets', 'skills', 'settings'] as const;
+export type Tab = (typeof TAB_IDS)[number];
 
 interface AppState {
   ready: boolean;
@@ -28,6 +32,8 @@ interface AppState {
   prices: PriceBook;
   /** Quotes at every hub for items being compared (loaded on demand). */
   hubQuotes: Partial<Record<HubId, Record<number, Quote>>>;
+  /** Competition check for your market orders (not persisted). */
+  orderStatus: Record<number, OrderStatus>;
   syncing: Record<string, boolean>;
   messages: { id: number; text: string; tone: 'info' | 'warn' | 'error' }[];
   tab: Tab;
@@ -41,6 +47,7 @@ interface AppState {
   refreshPrices: (force?: boolean) => Promise<void>;
   loadHistory: (typeIds: number[]) => Promise<void>;
   loadHubQuotes: (typeIds: number[]) => Promise<void>;
+  checkOrders: () => Promise<void>;
   setSettings: (patch: Partial<Settings>) => void;
   setTab: (t: Tab) => void;
   setManualAssets: (a: AssetStack[] | null) => void;
@@ -61,6 +68,7 @@ export const useApp = create<AppState>()(
       settings: DEFAULT_SETTINGS,
       prices: EMPTY_PRICES,
       hubQuotes: {},
+      orderStatus: {},
       syncing: {},
       messages: [],
       tab: 'today',
@@ -81,7 +89,7 @@ export const useApp = create<AppState>()(
           get().notify((e as Error).message, 'error');
         }
         const hashTab = window.location.hash.replace('#', '') as Tab;
-        if (hashTab) set({ tab: hashTab });
+        if ((TAB_IDS as readonly string[]).includes(hashTab)) set({ tab: hashTab });
 
         if (session) {
           const sameChar = get().character.id === session.characterId;
@@ -95,6 +103,7 @@ export const useApp = create<AppState>()(
         set({ ready: true });
 
         void get().refreshPrices();
+        if (!session) void get().checkOrders(); // demo orders, public order books
         if (session) {
           await get().syncFast();
           void get().syncSlow();
@@ -116,18 +125,25 @@ export const useApp = create<AppState>()(
         set({ syncing: { ...get().syncing, fast: true } });
         const id = s.characterId;
         try {
-          const [sk, queue, attrs, shipLoc] = await Promise.all([
-            fetchSkills(id), fetchQueue(id).catch(() => []), fetchAttributes(id).catch(() => get().character.attributes), fetchShipAndLocation(id),
+          const [sk, queue, attrsRemap, shipLoc, orders] = await Promise.all([
+            fetchSkills(id), fetchQueue(id).catch(() => []), fetchAttributes(id).catch(() => null), fetchShipAndLocation(id),
+            fetchOrders(id).catch(() => null),
           ]);
           const prev = get().character;
+          const attrs = attrsRemap
+            ? { intelligence: attrsRemap.intelligence, memory: attrsRemap.memory, perception: attrsRemap.perception, willpower: attrsRemap.willpower, charisma: attrsRemap.charisma }
+            : prev.attributes;
           const before = Object.fromEntries(Object.entries(prev.skills).map(([k, v]) => [k, v.level]));
           set({
             character: {
               ...prev, id, name: s.characterName, isDemo: false, skills: sk.skills, totalSp: sk.totalSp, queue, attributes: attrs,
               shipTypeId: shipLoc.shipTypeId, location: shipLoc.location ?? prev.location,
-              lastSync: { ...prev.lastSync, skills: Date.now(), location: Date.now() },
+              remap: attrsRemap?.remap ?? prev.remap ?? null,
+              orders: orders ?? prev.orders ?? [],
+              lastSync: { ...prev.lastSync, skills: Date.now(), location: Date.now(), ...(orders ? { orders: Date.now() } : {}) },
             },
           });
+          void get().checkOrders();
           const newly = Object.entries(sk.skills).filter(([k, v]) => before[k] != null && v.level > before[k]);
           if (newly.length) {
             const d = gameData();
@@ -155,19 +171,21 @@ export const useApp = create<AppState>()(
           try { return await p; } catch (e) { get().notify(`${label}: ${(e as Error).message}`, 'warn'); return fallback; }
         };
         const prev = get().character;
-        const [assets, blueprints, planets, jobs, fit, miningLedger] = await Promise.all([
+        const [assets, blueprints, planets, jobs, fit, miningLedger, wallet, implants] = await Promise.all([
           tryOr(fetchAssets(id, d), prev.assets, 'Assets'),
           tryOr(fetchBlueprints(id), prev.blueprints, 'Blueprints'),
           tryOr(fetchPlanets(id), prev.planets, 'Planets'),
           tryOr(fetchJobs(id), prev.jobs, 'Industry jobs'),
           tryOr(fetchMiningFit(id, d, get().character.shipTypeId), null, 'Fittings'),
           tryOr(fetchMiningLedger(id), prev.miningLedger ?? [], 'Mining ledger'),
+          tryOr(fetchWallet(id), prev.wallet ?? null, 'Wallet'),
+          tryOr(fetchImplants(id), prev.implants ?? [], 'Implants'),
         ]);
         const now = Date.now();
         set({
           character: {
-            ...get().character, assets, blueprints, planets, jobs, miningLedger,
-            lastSync: { ...get().character.lastSync, assets: now, blueprints: now, planets: now, jobs: now, ledger: now },
+            ...get().character, assets, blueprints, planets, jobs, miningLedger, wallet, implants,
+            lastSync: { ...get().character.lastSync, assets: now, blueprints: now, planets: now, jobs: now, ledger: now, wallet: now },
           },
           syncing: { ...get().syncing, slow: false },
         });
@@ -184,6 +202,8 @@ export const useApp = create<AppState>()(
           const ids = new Set<number>([...d.minerals, ...d.ores.map((o) => o.id), ...d.pi.tier.keys()]);
           // Ice products and moon materials from reprocessing
           for (const out of d.reprocess.values()) out.forEach(([m]) => ids.add(m));
+          // Training implants (for remap/implant advice)
+          for (const imp of d.implantById.values()) if (imp.market && !/grade/.test(imp.name)) ids.add(imp.id);
           // Watchlist items
           get().settings.watchlist.forEach((w) => ids.add(w.typeId));
           for (const b of d.blueprints) {
@@ -228,6 +248,40 @@ export const useApp = create<AppState>()(
         }
       },
 
+      async checkOrders() {
+        const orders = get().character.orders ?? [];
+        if (!orders.length) { set({ orderStatus: {} }); return; }
+        set({ syncing: { ...get().syncing, orders: true } });
+        try {
+          const keys = [...new Set(orders.map((o) => `${o.regionId}:${o.typeId}`))].slice(0, 60);
+          const books = new Map<string, Awaited<ReturnType<typeof fetchRegionOrders>>>();
+          for (let i = 0; i < keys.length; i += 6) {
+            await Promise.all(keys.slice(i, i + 6).map(async (k) => {
+              const [r, t] = k.split(':').map(Number);
+              try { books.set(k, await fetchRegionOrders(r, t)); } catch { /* skip */ }
+            }));
+          }
+          const now = Date.now();
+          const status: Record<number, OrderStatus> = {};
+          let demoPriced = orders;
+          if (get().character.isDemo) {
+            // Demo orders are priced against the live book: one just undercut, one at the best price.
+            demoPriced = orders.map((o, i) => {
+              const best = assessOrder({ ...o, price: o.isBuy ? 0 : 1e15 }, books.get(`${o.regionId}:${o.typeId}`) ?? [], now).competitor;
+              return o.price || best == null ? o : { ...o, price: i === 0 ? Math.round((best * 1.03) / priceTick(best * 1.03)) * priceTick(best * 1.03) : best };
+            });
+            set({ character: { ...get().character, orders: demoPriced } });
+          }
+          for (const o of demoPriced) {
+            const book = books.get(`${o.regionId}:${o.typeId}`);
+            if (book) status[o.orderId] = assessOrder(o, book, now);
+          }
+          set({ orderStatus: status });
+        } finally {
+          set({ syncing: { ...get().syncing, orders: false } });
+        }
+      },
+
       setSettings(patch) {
         const hubChanged = patch.hub && patch.hub !== get().settings.hub;
         set({ settings: { ...get().settings, ...patch } });
@@ -255,7 +309,9 @@ export const useApp = create<AppState>()(
       partialize: (s) => ({ settings: s.settings, character: s.character, manualAssets: s.manualAssets }),
       merge: (persisted, current) => {
         const p = persisted as Partial<AppState>;
-        return { ...current, ...p, settings: { ...DEFAULT_SETTINGS, ...(p.settings ?? {}) } };
+        const settings = { ...DEFAULT_SETTINGS, ...(p.settings ?? {}) };
+        settings.notifications = { ...DEFAULT_SETTINGS.notifications, ...(p.settings?.notifications ?? {}) };
+        return { ...current, ...p, settings };
       },
     },
   ),
