@@ -15,7 +15,7 @@
 import type { GameData, MiningActivity, Req } from '../data/gameData';
 import { plannerActivities, rankMiningOptions } from './activities';
 import { fees } from './fees';
-import { evaluateBlueprint, slots, type FactoryCtx } from './manufacturing';
+import { bpoWeeklyCharge, evaluateBlueprint, slots, weeklyBuildHours, type FactoryCtx } from './manufacturing';
 import { minersFor, type FitYield } from './mining';
 import { lvl, meets, missingSteps, MOON_PROCESSING, SKILL, trainingSeconds, withSteps } from './skills';
 import type { Attributes, OwnedBlueprint, PriceBook, QueueEntry, Settings, Skills } from './types';
@@ -94,15 +94,24 @@ export function weeklyModel(inp: PlannerInput, skills: Skills, mfgCache?: Map<st
         .map((b) => evaluateBlueprint(data, b, fctx))
         .filter((e) => e.priced && e.profit > 0)
         .sort((a, b) => b.iskPerHour - a.iskPerHour);
+      // Blueprints you'd have to buy carry their price spread over the payback window,
+      // so a 600M BPO only counts if it still earns after paying for itself.
       const capacityHours = slots(skills) * settings.mfgSlotHoursPerWeek;
+      const candidates = ranked.slice(0, 40)
+        .map((e) => {
+          const hours = weeklyBuildHours(e, fctx);
+          const charge = bpoWeeklyCharge(e, settings);
+          return { e, hours, charge, netPerHour: hours > 0 ? e.iskPerHour - charge / hours : 0 };
+        })
+        .filter((c) => c.hours > 0 && c.netPerHour > 0)
+        .sort((a, b) => b.netPerHour - a.netPerHour);
       let hoursLeft = capacityHours, profit = 0;
-      for (const e of ranked.slice(0, 40)) {
+      for (const c of candidates) {
         if (hoursLeft <= 0) break;
-        const weeklyUnits = e.dailyVolume != null ? e.dailyVolume * 7 : (prices.quotes[e.bp.product]?.buyVolume ?? 0) / 4;
-        const runCap = Math.floor((weeklyUnits * settings.marketSharePct) / 100 / e.bp.qty);
-        if (runCap <= 0) continue;
-        const hours = Math.min(hoursLeft, (runCap * e.runSeconds) / 3600);
-        profit += hours * e.iskPerHour;
+        const hours = Math.min(hoursLeft, c.hours);
+        const net = hours * c.e.iskPerHour - c.charge;
+        if (net <= 0) continue;
+        profit += net;
         hoursLeft -= hours;
       }
       // stored per slot-hour so the cache key doesn't depend on the slot count

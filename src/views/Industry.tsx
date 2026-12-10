@@ -5,11 +5,11 @@ import { WatchStar } from '../components/WatchStar';
 import type { BuildEconomics } from '../engine/manufacturing';
 import { researchPlan } from '../engine/research';
 import { gameData, typeName } from '../data/gameData';
-import { slots } from '../engine/manufacturing';
+import { paybackWeeks, slots } from '../engine/manufacturing';
 import { formatDuration, stepLabel } from '../engine/skills';
 import { isk, num } from '../lib/format';
 import { useApp } from '../store/app';
-import { useCostIndex, useRankedBuilds } from '../store/derived';
+import { useCostIndex, useFactoryCtx, useRankedBuilds } from '../store/derived';
 import { lvl, SKILL } from '../engine/skills';
 
 type Sort = 'iskPerHour' | 'profit' | 'marginPct' | 'dailyVolume';
@@ -34,6 +34,7 @@ export default function Industry() {
 
   const filter = useMemo(() => ({ mineralsOnly, ownedOnly: settings.ownedBlueprintsOnly, category, search }), [mineralsOnly, settings.ownedBlueprintsOnly, category, search]);
   const ranked = useRankedBuilds(filter);
+  const fctx = useFactoryCtx();
   const categories = useMemo(() => [...new Set(d.blueprints.map((b) => b.cat))].sort(), [d]);
 
   const topIds = useMemo(() => ranked.filter((b) => b.profit > 0).slice(0, 60).map((b) => b.bp.product), [ranked]);
@@ -86,7 +87,7 @@ export default function Industry() {
                       <td className="num">{b.dailyVolume == null ? '…' : num(b.dailyVolume)}</td>
                       <td className={`num ${b.trendPct == null ? '' : b.trendPct >= 0 ? 'text-emerald-400' : 'text-rose-400'}`}><Sparkline values={prices.history[b.bp.product]?.series} width={56} height={16} /> {b.trendPct == null ? '—' : `${b.trendPct >= 0 ? '+' : ''}${b.trendPct.toFixed(1)}%`}</td>
                       <td className="num">{formatDuration(b.runSeconds)}</td>
-                      <td>{b.owned ? <Badge tone="emerald">{b.owned.runs === -1 ? 'BPO' : `BPC ${b.owned.runs}r`} ME{b.me}</Badge> : <Badge tone="amber">buy {isk(b.bpoCost)}</Badge>}</td>
+                      <td>{b.owned ? <Badge tone="emerald">{b.owned.runs === -1 ? 'BPO' : `BPC ${b.owned.runs}r`} ME{b.me}</Badge> : <BuyBadge cost={b.bpoCost} weeks={paybackWeeks(b, fctx)} target={settings.bpoPaybackWeeks} />}</td>
                       <td>{b.canBuild ? <Badge tone="emerald">ok</Badge> : <Badge tone="rose">{b.missingSkills.length} missing</Badge>}</td>
                     </tr>
                     {open === b.bp.bp && (
@@ -197,5 +198,17 @@ function ResearchPayback({ econ, researchIndex }: { econ: BuildEconomics; resear
 function SortTh({ label, k, sort, setSort }: { label: string; k: Sort; sort: Sort; setSort: (s: Sort) => void }) {
   return (
     <th className={`num cursor-pointer select-none ${sort === k ? 'text-sky-300' : ''}`} onClick={() => setSort(k)}>{label}{sort === k ? ' ▾' : ''}</th>
+  );
+}
+
+/** Unowned blueprint: its price and how long building it takes to pay that back. */
+function BuyBadge({ cost, weeks, target }: { cost: number | null; weeks: number | null; target: number }) {
+  if (weeks == null) return <Badge tone="amber">buy {isk(cost)}</Badge>;
+  const label = !isFinite(weeks) ? 'never pays back' : weeks < 1 ? 'pays back < 1 wk' : `pays back ${weeks.toFixed(weeks < 10 ? 1 : 0)} wk`;
+  return (
+    <span className="flex flex-col items-start gap-0.5">
+      <Badge tone="amber">buy {isk(cost)}</Badge>
+      <span className={`text-[10px] ${weeks <= target ? 'text-emerald-400' : 'text-rose-400'}`} title={`At your market share and slot hours. Settings → Blueprint payback is ${target} wk.`}>{label}</span>
+    </span>
   );
 }

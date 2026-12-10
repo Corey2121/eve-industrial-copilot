@@ -50,6 +50,7 @@ export interface Settings {
   // Planner assumptions
   miningHoursPerWeek: number;
   mfgSlotHoursPerWeek: number; // per slot, how many hours a week you keep jobs running
+  bpoPaybackWeeks: number; // a blueprint you'd buy must pay for itself within this many weeks
   piWeeklyIskPerPlanet: number | null; // null = derive from your colonies
   alphaClone: boolean;
 }
@@ -82,6 +83,7 @@ export const DEFAULT_SETTINGS: Settings = {
   notifications: { enabled: false, extractors: true, skills: true, jobs: true, watchlist: true, orders: true },
   miningHoursPerWeek: 10,
   mfgSlotHoursPerWeek: 40,
+  bpoPaybackWeeks: 4,
   piWeeklyIskPerPlanet: null,
   alphaClone: false,
 };

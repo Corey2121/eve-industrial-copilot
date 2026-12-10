@@ -135,6 +135,34 @@ export function rankBuilds(data: GameData, ctx: FactoryCtx, filter: CandidateFil
     .sort((a, b) => b.iskPerHour - a.iskPerHour);
 }
 
+// ---------------------------------------------------------------- weekly volume & blueprint payback
+
+/** Runs per week the market absorbs at your share of traded volume (a quarter of open buy orders if there's no history yet). */
+export function weeklyRunCap(e: BuildEconomics, ctx: FactoryCtx): number {
+  const weeklyUnits = e.dailyVolume != null ? e.dailyVolume * 7 : (ctx.prices.quotes[e.bp.product]?.buyVolume ?? 0) / 4;
+  return Math.floor((weeklyUnits * ctx.settings.marketSharePct) / 100 / e.bp.qty);
+}
+
+/** Hours of factory time per week this build can usefully fill: capped by market volume and by your slots. */
+export function weeklyBuildHours(e: BuildEconomics, ctx: FactoryCtx): number {
+  return Math.min(slots(ctx.skills) * ctx.settings.mfgSlotHoursPerWeek, (weeklyRunCap(e, ctx) * e.runSeconds) / 3600);
+}
+
+/** Weekly charge for a blueprint you'd have to buy: its price spread over the payback window. */
+export function bpoWeeklyCharge(e: BuildEconomics, settings: Settings): number {
+  return e.bpoCost ? e.bpoCost / Math.max(1, settings.bpoPaybackWeeks) : 0;
+}
+
+/**
+ * Weeks of building (at your market share, with every slot available) until a bought
+ * blueprint has paid for itself. null if you own it or it isn't sold; Infinity if it never does.
+ */
+export function paybackWeeks(e: BuildEconomics, ctx: FactoryCtx): number | null {
+  if (!e.bpoCost) return null;
+  const weekly = weeklyBuildHours(e, ctx) * e.iskPerHour;
+  return weekly > 0 ? e.bpoCost / weekly : Infinity;
+}
+
 // ---------------------------------------------------------------- pool allocation
 
 export interface BuildLine {
