@@ -1,6 +1,9 @@
 import type { GameData } from '../data/gameData';
 import { systemFromLocationName } from '../engine/hubs';
-import type { AssetStack, Attributes, CharacterData, IndustryJob, LedgerEntry, OwnedBlueprint, Planet, QueueEntry, Skills } from '../engine/types';
+import type {
+  AssetStack, Attributes, CharacterData, IndustryJob, JournalEntry, LedgerEntry, MarketOrder, OwnedBlueprint, Planet, QueueEntry, RemapInfo, Skills,
+  WalletData, WalletTransaction,
+} from '../engine/types';
 import { esiGet, esiGetAll, esiPost, EsiError } from './client';
 
 export async function fetchSkills(id: number): Promise<{ skills: Skills; totalSp: number }> {
@@ -19,8 +22,51 @@ export async function fetchQueue(id: number): Promise<QueueEntry[]> {
     .map((q) => ({ skillId: q.skill_id, level: q.finished_level, finish: q.finish_date }));
 }
 
-export async function fetchAttributes(id: number): Promise<Attributes> {
-  return esiGet<Attributes>(`/characters/${id}/attributes/`, true);
+export async function fetchAttributes(id: number): Promise<Attributes & { remap: RemapInfo }> {
+  const r = await esiGet<Attributes & { bonus_remaps?: number; accrued_remap_cooldown_date?: string }>(`/characters/${id}/attributes/`, true);
+  return {
+    intelligence: r.intelligence, memory: r.memory, perception: r.perception, willpower: r.willpower, charisma: r.charisma,
+    remap: { bonusRemaps: r.bonus_remaps ?? 0, availableAt: r.accrued_remap_cooldown_date ?? null },
+  };
+}
+
+export async function fetchImplants(id: number): Promise<number[]> {
+  return esiGet<number[]>(`/characters/${id}/implants/`, true);
+}
+
+export async function fetchOrders(id: number): Promise<MarketOrder[]> {
+  const r = await esiGet<{
+    order_id: number; type_id: number; region_id: number; location_id: number; price: number;
+    volume_total: number; volume_remain: number; is_buy_order?: boolean; issued: string; duration: number;
+  }[]>(`/characters/${id}/orders/`, true);
+  return r.map((o) => ({
+    orderId: o.order_id, typeId: o.type_id, regionId: o.region_id, locationId: o.location_id, price: o.price,
+    volumeTotal: o.volume_total, volumeRemain: o.volume_remain, isBuy: Boolean(o.is_buy_order), issued: o.issued, duration: o.duration,
+  }));
+}
+
+/** Balance, recent market transactions and 30 days of journal. */
+export async function fetchWallet(id: number): Promise<WalletData> {
+  const [balance, tx, journal] = await Promise.all([
+    esiGet<number>(`/characters/${id}/wallet/`, true).catch(() => null),
+    esiGet<{ transaction_id: number; date: string; type_id: number; quantity: number; unit_price: number; is_buy: boolean; location_id: number; journal_ref_id: number }[]>(
+      `/characters/${id}/wallet/transactions/`, true,
+    ),
+    esiGetAll<{ id: number; date: string; ref_type: string; amount?: number; context_id?: number; context_id_type?: string }>(`/characters/${id}/wallet/journal/`, true, 20),
+  ]);
+  const transactions: WalletTransaction[] = tx.map((t) => ({
+    id: t.transaction_id, date: t.date, typeId: t.type_id, quantity: t.quantity, unitPrice: t.unit_price,
+    isBuy: t.is_buy, locationId: t.location_id, journalRefId: t.journal_ref_id,
+  }));
+  const j: JournalEntry[] = journal.map((e) => ({ id: e.id, date: e.date, refType: e.ref_type, amount: e.amount ?? 0, contextId: e.context_id, contextType: e.context_id_type }));
+  return { balance, transactions, journal: j };
+}
+
+/** Public order book for one item in a region (both sides). ESI caches this for 5 minutes. */
+export async function fetchRegionOrders(regionId: number, typeId: number) {
+  return esiGetAll<{ order_id: number; price: number; is_buy_order: boolean; location_id: number; volume_remain: number }>(
+    `/markets/${regionId}/orders/?order_type=all&type_id=${typeId}`, false, 5,
+  );
 }
 
 export async function fetchShipAndLocation(id: number) {

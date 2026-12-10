@@ -9,6 +9,7 @@ import Today from './views/Today';
 import Inventory from './views/Inventory';
 import Mining from './views/Mining';
 import Industry from './views/Industry';
+import Market from './views/Market';
 import Planets from './views/Planets';
 import SkillsView from './views/Skills';
 import SettingsView from './views/Settings';
@@ -18,6 +19,7 @@ const TABS: { id: Tab; label: string }[] = [
   { id: 'inventory', label: 'Ore & Inventory' },
   { id: 'mining', label: 'Mining' },
   { id: 'industry', label: 'Manufacturing' },
+  { id: 'market', label: 'Market & Wallet' },
   { id: 'planets', label: 'Planets' },
   { id: 'skills', label: 'Skill Plan' },
   { id: 'settings', label: 'Settings' },
@@ -117,6 +119,7 @@ export default function App() {
         {tab === 'inventory' && <Inventory />}
         {tab === 'mining' && <Mining />}
         {tab === 'industry' && <Industry />}
+        {tab === 'market' && <Market />}
         {tab === 'planets' && <Planets />}
         {tab === 'skills' && <SkillsView />}
         {tab === 'settings' && <SettingsView />}

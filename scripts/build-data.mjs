@@ -261,6 +261,18 @@ async function main() {
     }
   }
 
+  // ---- Attribute implants (Cyber Learning group): used to separate base attributes from
+  // implant bonuses and to suggest training implants.
+  const ATTR_BONUS = { 175: 'charisma', 176: 'intelligence', 177: 'memory', 178: 'perception', 179: 'willpower' };
+  const implants = [];
+  for (const ty of types.values()) {
+    if (!ty.published || (ty.group !== 300 && ty.group !== 745)) continue; // Cyber Implant sets, Cyber Learning
+    const bonus = {};
+    for (const [a, k] of Object.entries(ATTR_BONUS)) { const v = attr(ty.id, Number(a)); if (v) bonus[k] = v; }
+    if (!Object.keys(bonus).length) continue;
+    implants.push({ id: use(ty.id), name: ty.name, slot: attr(ty.id, 331), bonus, market: Boolean(ty.marketGroup) });
+  }
+
   // ---- Blueprints (manufacturing, T1 + seeded/obtainable)
   console.log('Building blueprints...');
   const mfgTime = new Map();
@@ -365,7 +377,7 @@ async function main() {
   console.log('Writing public/data ...');
   write('types', typesOut);
   write('skills', skills);
-  write('industry', { minerals, ores, reprocess, hulls, modules, blueprints });
+  write('industry', { minerals, ores, reprocess, hulls, modules, blueprints, implants });
   write('pi', { schematics, piTypes, planetResources });
   write('map', { regions, systems, adj });
   write('meta', {

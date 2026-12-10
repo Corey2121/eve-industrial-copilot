@@ -15,6 +15,9 @@ export const SCOPES = [
   'esi-industry.read_character_jobs.v1',
   'esi-universe.read_structures.v1',
   'esi-industry.read_character_mining.v1',
+  'esi-wallet.read_character_wallet.v1',
+  'esi-markets.read_character_orders.v1',
+  'esi-clones.read_implants.v1',
 ];
 
 const SSO = 'https://login.eveonline.com/v2/oauth';

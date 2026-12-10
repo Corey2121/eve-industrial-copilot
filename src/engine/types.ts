@@ -46,7 +46,7 @@ export interface Settings {
   haulAvoidLowsec: boolean;
   // Alerts
   watchlist: WatchRule[];
-  notifications: { enabled: boolean; extractors: boolean; skills: boolean; jobs: boolean; watchlist: boolean };
+  notifications: { enabled: boolean; extractors: boolean; skills: boolean; jobs: boolean; watchlist: boolean; orders: boolean };
   // Planner assumptions
   miningHoursPerWeek: number;
   mfgSlotHoursPerWeek: number; // per slot, how many hours a week you keep jobs running
@@ -79,7 +79,7 @@ export const DEFAULT_SETTINGS: Settings = {
   haulIskPerM3Jump: 3,
   haulAvoidLowsec: true,
   watchlist: [],
-  notifications: { enabled: false, extractors: true, skills: true, jobs: true, watchlist: true },
+  notifications: { enabled: false, extractors: true, skills: true, jobs: true, watchlist: true, orders: true },
   miningHoursPerWeek: 10,
   mfgSlotHoursPerWeek: 40,
   piWeeklyIskPerPlanet: null,
@@ -119,6 +119,51 @@ export interface Attributes {
   perception: number;
   willpower: number;
   charisma: number;
+}
+
+export interface RemapInfo {
+  bonusRemaps: number;
+  /** When the yearly remap is available again (ISO), null/past = available now. */
+  availableAt: string | null;
+}
+
+export interface MarketOrder {
+  orderId: number;
+  typeId: number;
+  regionId: number;
+  locationId: number;
+  price: number;
+  volumeTotal: number;
+  volumeRemain: number;
+  isBuy: boolean;
+  issued: string;
+  duration: number; // days
+}
+
+export interface WalletTransaction {
+  id: number;
+  date: string;
+  typeId: number;
+  quantity: number;
+  unitPrice: number;
+  isBuy: boolean;
+  locationId: number;
+  journalRefId: number;
+}
+
+export interface JournalEntry {
+  id: number;
+  date: string;
+  refType: string;
+  amount: number;
+  contextId?: number;
+  contextType?: string;
+}
+
+export interface WalletData {
+  balance: number | null;
+  transactions: WalletTransaction[];
+  journal: JournalEntry[];
 }
 
 export interface QueueEntry {
@@ -185,7 +230,11 @@ export interface CharacterData {
   planets: Planet[];
   jobs: IndustryJob[];
   miningLedger?: LedgerEntry[];
-  lastSync: Partial<Record<'skills' | 'assets' | 'planets' | 'blueprints' | 'location' | 'jobs' | 'ledger', number>>;
+  implants?: number[];
+  remap?: RemapInfo | null;
+  orders?: MarketOrder[];
+  wallet?: WalletData | null;
+  lastSync: Partial<Record<'skills' | 'assets' | 'planets' | 'blueprints' | 'location' | 'jobs' | 'ledger' | 'orders' | 'wallet', number>>;
 }
 
 export interface Quote {
